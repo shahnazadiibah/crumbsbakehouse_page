@@ -67,6 +67,21 @@ var ORDER_HEADERS = ['id', 'created_at', 'batch_date', 'customer_name', 'contact
   'pickup_time', 'delivery_option', 'delivery_fee', 'items_total', 'notes', 'greeting_card',
   'zone_id', 'items_json'];
 
+// Admin tabs (Inventory, COGS, Finance, notes). They start empty: your real
+// data comes from the one-time import, or you add rows on the admin page.
+var INGREDIENT_HEADERS = ['id', 'name', 'unit', 'cost_per_unit', 'stock', 'reorder_threshold', 'brand_supplier', 'remark'];
+var RECIPE_HEADERS = ['id', 'menu_item_id', 'ingredient_id', 'qty_per_unit'];
+var PACKAGING_HEADERS = ['id', 'name', 'unit', 'cost_per_unit', 'stock', 'brand_supplier', 'remark'];
+var PACKAGING_RECIPE_HEADERS = ['id', 'menu_item_id', 'packaging_item_id', 'qty_per_unit'];
+var BATCH_HEADERS = ['id', 'batch_date', 'revenue', 'ingredient_cost', 'packaging_cost', 'other_costs',
+  'other_costs_note', 'profit', 'archived_at'];
+var NOTE_HEADERS = ['id', 'content', 'updated_at'];
+
+var INGREDIENT_FORMATS = { 4: 'auto', 5: 'auto', 6: 'auto' };
+var RECIPE_FORMATS = { 4: 'auto' };
+var PACKAGING_FORMATS = { 4: 'auto', 5: 'auto' };
+var BATCH_FORMATS = { 3: 'auto', 4: 'auto', 5: 'auto', 6: 'auto', 8: 'auto' };
+
 // Column formats (1-based column -> format). Any column not listed is
 // plain text, so nothing a customer types can become a formula or a date.
 // 'auto' leaves the column alone (used for checkbox columns).
@@ -76,7 +91,7 @@ var ORDER_FORMATS = { 7: '#,##0', 8: 'auto', 15: '#,##0', 16: '#,##0' };
 
 // Only needed if the script is NOT opened from the sheet's Extensions menu.
 // Paste the sheet ID here (the long part of the sheet URL between /d/ and /edit).
-var SPREADSHEET_ID_FALLBACK = '';
+var SPREADSHEET_ID_FALLBACK = '1inlN4kpWtFYuRrdynFvX7X2k0-TgMV0hzWg8w6oNorQ';
 
 function setupSheets() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -91,6 +106,12 @@ function setupSheets() {
   prepareSheet_(ss, SHEET_DATES, DATE_HEADERS, buildDateSeed_(), {});
   prepareSheet_(ss, SHEET_SETTINGS, SETTINGS_HEADERS, SETTINGS_SEED, {});
   prepareSheet_(ss, SHEET_ORDERS, ORDER_HEADERS, [], ORDER_FORMATS);
+  prepareSheet_(ss, 'ingredients', INGREDIENT_HEADERS, [], INGREDIENT_FORMATS);
+  prepareSheet_(ss, 'recipes', RECIPE_HEADERS, [], RECIPE_FORMATS);
+  prepareSheet_(ss, 'packaging_items', PACKAGING_HEADERS, [], PACKAGING_FORMATS);
+  prepareSheet_(ss, 'packaging_recipes', PACKAGING_RECIPE_HEADERS, [], RECIPE_FORMATS);
+  prepareSheet_(ss, 'batch_history', BATCH_HEADERS, [], BATCH_FORMATS);
+  prepareSheet_(ss, 'admin_notes', NOTE_HEADERS, [], {});
 
   // "active" tick boxes only for the rows that exist (empty rows must stay
   // truly empty, otherwise new rows would be added far down the sheet).

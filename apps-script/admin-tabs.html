@@ -1,0 +1,620 @@
+<script>
+/* ===== Admin tabs: Orders extras, Baking Guide, Inventory, COGS, Menu, Finance =====
+   This file is pasted inside admin.html's script (via include), so it shares
+   its helpers: esc, idr, run, save, toast, state, pane, dateLabel, dec2 ... */
+
+var BAKING_NOTES = {
+  'Carrot Cake': [
+    '3 x 16.5cm diam pan | 360g batter each pan | Bake 170degC for 30mins',
+    '18 x 8cm diam pan | 60g batter each pan | Bake 170degC for 30mins | 1 rack max in the oven'
+  ],
+  'Banana Bread': [
+    '1 x 27x12cm pan | 1180g batter each pan | Bake 160degC for 1hour15mins'
+  ]
+};
+
+function byName(a, b) { return String(a.name).localeCompare(String(b.name)); }
+function mapBy(list, key) { var m = {}; list.forEach(function (x) { m[x[key]] = x; }); return m; }
+function parseNum(v) { var n = Number(v); return isFinite(n) ? n : 0; }
+
+/* ---------------- notepad ---------------- */
+function notepadHtml(id) {
+  return '<div class="ad-card" style="margin-top:14px"><div class="ad-row" style="justify-content:space-between"><p class="ad-label" style="margin:0">Notes</p><span id="np-st-' + id + '" style="font-size:12px;color:#16a34a"></span></div>' +
+    '<textarea id="np-' + id + '" class="ad-ta" rows="4" placeholder="Jot down anything for yourself, e.g. supplier reminders, things to follow up on...">' + esc(state.d.notes[id] || '') + '</textarea></div>';
+}
+function bindNotepad(id) {
+  var ta = document.getElementById('np-' + id);
+  if (!ta) return;
+  ta.addEventListener('blur', function () {
+    if (ta.value === (state.d.notes[id] || '')) return;
+    var text = ta.value;
+    var st = document.getElementById('np-st-' + id);
+    if (st) st.textContent = 'Saving...';
+    run('adminSaveNote', [state.token, id, text], function (res) {
+      if (!res.ok) { toast(res.error || 'Could not save the note.'); if (st) st.textContent = ''; return; }
+      state.d.notes[id] = text;
+      if (st) { st.textContent = 'Saved.'; setTimeout(function () { st.textContent = ''; }, 2000); }
+    });
+  });
+}
+
+/* ---------------- multi date filter ---------------- */
+function multiFilterHtml(dates, selected) {
+  var label = selected.length === 1 ? dateLabel(selected[0]) : selected.length + ' dates';
+  return '<details class="ad-dd"><summary class="ad-btn">' + esc(label) + ' &#9662;</summary><div class="ad-pop"><p class="ad-label">Select dates to combine</p>' +
+    dates.map(function (d) {
+      return '<label><input type="checkbox" data-d="' + esc(d) + '"' + (selected.indexOf(d) !== -1 ? ' checked' : '') + '> ' + esc(dateLabel(d)) + '</label>';
+    }).join('') + '</div></details>';
+}
+function bindMultiFilter(onChange) {
+  pane().querySelectorAll('[data-d]').forEach(function (el) {
+    el.addEventListener('change', function () {
+      var picked = [];
+      pane().querySelectorAll('[data-d]').forEach(function (c) { if (c.checked) picked.push(c.getAttribute('data-d')); });
+      if (picked.length === 0) { el.checked = true; return; }
+      onChange(picked);
+    });
+  });
+}
+function pickSelection(saved, dates) {
+  var ok = (saved || []).filter(function (d) { return dates.indexOf(d) !== -1; });
+  if (ok.length) return ok;
+  var d = defaultDate(dates);
+  return d ? [d] : [];
+}
+
+/* ---------------- Orders: pre-order dates calendar ---------------- */
+var calView = null;
+function openDatesHtml() {
+  return '<h2 class="ad-h2" style="margin-top:0">Pre-order dates</h2><div id="calWrap">' + calHtml() + '</div><div style="height:18px"></div>';
+}
+function calHtml() {
+  if (!calView) { var p = state.today.split('-').map(Number); calView = { y: p[0], m: p[1] - 1 }; }
+  var first = new Date(Date.UTC(calView.y, calView.m, 1));
+  var days = new Date(Date.UTC(calView.y, calView.m + 1, 0)).getUTCDate();
+  var open = {};
+  state.d.openDates.forEach(function (d) { open[d] = true; });
+  var title = first.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  var cells = ['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(function (w) { return '<div class="wd">' + w + '</div>'; }).join('');
+  for (var i = 0; i < first.getUTCDay(); i++) cells += '<div></div>';
+  for (var d = 1; d <= days; d++) {
+    var ds = calView.y + '-' + String(calView.m + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+    cells += '<button type="button" data-day="' + ds + '" class="' + (open[ds] ? 'open ' : '') + (ds === state.today ? 'today' : '') + '">' + d + '</button>';
+  }
+  return '<div class="ad-cal"><div class="ad-row" style="justify-content:space-between;margin-bottom:6px">' +
+    '<button type="button" class="ad-btn" data-cal="-1">&#8249;</button><b style="font-size:13px">' + esc(title) + '</b><button type="button" class="ad-btn" data-cal="1">&#8250;</button></div>' +
+    '<div class="ad-cal-grid">' + cells + '</div><p class="ad-note" style="margin:8px 0 0;font-size:12px"><span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:var(--olive)"></span> Click a date to open/close it</p></div>';
+}
+function bindOpenDates() {
+  var wrap = document.getElementById('calWrap');
+  if (!wrap) return;
+  function draw() { wrap.innerHTML = calHtml(); wire(); }
+  function wire() {
+    wrap.querySelectorAll('[data-cal]').forEach(function (el) {
+      el.addEventListener('click', function () {
+        var next = new Date(Date.UTC(calView.y, calView.m + Number(el.getAttribute('data-cal')), 1));
+        calView = { y: next.getUTCFullYear(), m: next.getUTCMonth() };
+        draw();
+      });
+    });
+    wrap.querySelectorAll('[data-day]').forEach(function (el) {
+      el.addEventListener('click', function () {
+        var date = el.getAttribute('data-day');
+        var list = state.d.openDates;
+        var isOpen = list.indexOf(date) !== -1;
+        if (isOpen) state.d.openDates = list.filter(function (x) { return x !== date; });
+        else list.push(date);
+        draw();
+        run('adminSetOpenDate', [state.token, date, !isOpen], function (res) {
+          if (!res.ok) { toast(res.error || 'Could not update that date.'); reloadData(function () { draw(); }); }
+        });
+      });
+    });
+  }
+  wire();
+}
+
+/* ---------------- Orders: add order ---------------- */
+var addOrder = null;
+function resetAddOrder() {
+  var dates = state.d.openDates.slice().sort();
+  addOrder = { open: addOrder ? addOrder.open : false, customerName: '', contact: '', same: true, deliveryName: '', deliveryPhone: '', deliveryAddress: '', batchDate: dates[0] || '', qty: {}, error: '' };
+}
+function addOrderHtml() {
+  if (!addOrder) resetAddOrder();
+  return '<div id="addWrap" style="margin-bottom:12px">' + addOrderInner() + '</div>';
+}
+function addOrderInner() {
+  if (!addOrder.open) return '<button type="button" class="ad-btn" id="addOpenBtn">+ Add order</button>';
+  var a = addOrder;
+  var dates = state.d.openDates.slice().sort();
+  var items = state.d.menuAdmin.slice().sort(byName);
+  return '<div class="ad-card"><div class="ad-row" style="justify-content:space-between"><p class="ad-label" style="margin:0">Add order</p><button type="button" class="ad-btn" id="addCancelBtn">Cancel</button></div>' +
+    '<div class="ad-row" style="margin-top:8px"><input class="ad-in" data-a="customerName" placeholder="Customer name" value="' + esc(a.customerName) + '">' +
+    '<input class="ad-in" data-a="contact" placeholder="Contact (WhatsApp number)" value="' + esc(a.contact) + '">' +
+    '<select class="ad-sel" data-a="batchDate">' + dates.map(function (d) { return '<option value="' + esc(d) + '"' + (a.batchDate === d ? ' selected' : '') + '>' + esc(dateLabel(d)) + '</option>'; }).join('') + '</select></div>' +
+    '<div style="border:1px solid #e7e5e4;border-radius:8px;padding:10px;margin-top:10px">' +
+    '<label class="ad-row" style="font-size:13px"><input type="checkbox" id="addSame"' + (a.same ? ' checked' : '') + '> Recipient is the same as the orderer</label>' +
+    (a.same ? '' : '<div class="ad-row" style="margin-top:6px"><input class="ad-in" data-a="deliveryName" placeholder="Recipient name" value="' + esc(a.deliveryName) + '"><input class="ad-in" data-a="deliveryPhone" placeholder="Recipient phone" value="' + esc(a.deliveryPhone) + '"></div>') +
+    '<input class="ad-in" data-a="deliveryAddress" style="margin-top:6px;width:100%;box-sizing:border-box" placeholder="Delivery address (optional)" value="' + esc(a.deliveryAddress) + '"></div>' +
+    '<div style="margin-top:10px">' + items.map(function (m) {
+      var price = Math.round(m.price * (1 - Math.min(100, Math.max(0, m.discount)) / 100));
+      return '<div class="ad-row" style="justify-content:space-between;padding:4px 0;font-size:13px"><span>' + esc(m.name) + ' <span style="color:#78716c">' + esc(idr(price)) + '</span></span>' +
+        '<span class="ad-row"><button type="button" class="ad-btn" data-q="' + esc(m.id) + '" data-delta="-1">&minus;</button><b style="min-width:20px;text-align:center">' + (a.qty[m.id] || 0) + '</b><button type="button" class="ad-btn" data-q="' + esc(m.id) + '" data-delta="1">+</button></span></div>';
+    }).join('') + '</div>' +
+    (a.error ? '<p class="ad-err">' + esc(a.error) + '</p>' : '') +
+    '<button type="button" class="ad-btn primary" id="addSubmit" style="margin-top:8px">Add order</button></div>';
+}
+function bindAddOrder() {
+  var wrap = document.getElementById('addWrap');
+  if (!wrap) return;
+  function draw() { wrap.innerHTML = addOrderInner(); wire(); }
+  function wire() {
+    var open = document.getElementById('addOpenBtn');
+    if (open) open.addEventListener('click', function () { if (state.d.openDates.length === 0) { toast('Open at least one pre-order date first.'); return; } addOrder.open = true; if (!addOrder.batchDate) addOrder.batchDate = state.d.openDates.slice().sort()[0]; draw(); });
+    var cancel = document.getElementById('addCancelBtn');
+    if (cancel) cancel.addEventListener('click', function () { addOrder.open = false; resetAddOrder(); draw(); });
+    wrap.querySelectorAll('[data-a]').forEach(function (el) {
+      el.addEventListener('input', function () { addOrder[el.getAttribute('data-a')] = el.value; });
+      el.addEventListener('change', function () { addOrder[el.getAttribute('data-a')] = el.value; });
+    });
+    var same = document.getElementById('addSame');
+    if (same) same.addEventListener('change', function () { addOrder.same = same.checked; draw(); });
+    wrap.querySelectorAll('[data-q]').forEach(function (el) {
+      el.addEventListener('click', function () {
+        var id = el.getAttribute('data-q');
+        addOrder.qty[id] = Math.max(0, (addOrder.qty[id] || 0) + Number(el.getAttribute('data-delta')));
+        draw();
+      });
+    });
+    var submit = document.getElementById('addSubmit');
+    if (submit) submit.addEventListener('click', function () {
+      var a = addOrder;
+      a.error = '';
+      if (!a.customerName.trim() || !a.contact.trim()) { a.error = 'Please provide a customer name and contact.'; return draw(); }
+      if (!a.batchDate) { a.error = 'Please select a batch date.'; return draw(); }
+      var items = Object.keys(a.qty).filter(function (k) { return a.qty[k] > 0; }).map(function (k) { return { menuItemId: k, qty: a.qty[k] }; });
+      if (!items.length) { a.error = 'Please select at least one item.'; return draw(); }
+      submit.disabled = true;
+      run('adminCreateOrder', [state.token, {
+        customerName: a.customerName, contact: a.contact, batchDate: a.batchDate,
+        deliveryName: a.same ? a.customerName : a.deliveryName, deliveryPhone: a.same ? a.contact : a.deliveryPhone,
+        deliveryAddress: a.deliveryAddress, items: items
+      }], function (res) {
+        if (!res.ok) { a.error = res.error || 'Could not create the order.'; return draw(); }
+        toast('Order added');
+        addOrder.open = false; resetAddOrder();
+        reloadData(renderCurrent);
+      });
+    });
+  }
+  wire();
+}
+
+/* ---------------- Baking Guide ---------------- */
+var portions = {};
+function recipeLinesByMenu(lines) {
+  var m = {};
+  lines.forEach(function (r) { (m[r.menuItemId] = m[r.menuItemId] || []).push({ itemId: r.itemId, qty: r.qty }); });
+  return m;
+}
+function renderBake() {
+  var dates = orderDates(false);
+  var html = '<div class="ad-top"><h1>Baking Guide</h1><div id="bakeFilter"></div></div>';
+  if (!dates.length) { pane().innerHTML = html + '<div class="ad-empty">No orders have been placed yet.</div>'; return; }
+  state.bakeSel = pickSelection(state.bakeSel, dates);
+  var orders = state.orders.filter(function (o) { return state.bakeSel.indexOf(o.batchDate) !== -1; });
+
+  var totals = {};
+  orders.forEach(function (o) { (o.items || []).forEach(function (i) { totals[i.name] = (totals[i.name] || 0) + i.qty; }); });
+  var bakeList = Object.keys(totals).sort();
+
+  var ingById = mapBy(state.d.ingredients, 'id');
+  var recipes = recipeLinesByMenu(state.d.recipes);
+  var byFamily = {};
+  var menuNames = {};
+  orders.forEach(function (o) {
+    (o.items || []).forEach(function (item) {
+      menuNames[item.menu_item_id] = item.name;
+      var lines = recipes[item.menu_item_id] || [];
+      if (!lines.length) return;
+      var fam = familyOf(item.name);
+      var t = byFamily[fam] = byFamily[fam] || {};
+      lines.forEach(function (l) { t[l.itemId] = (t[l.itemId] || 0) + l.qty * item.qty; });
+    });
+  });
+  // the "individual recipe" of a family = the recipe of its item that uses the most ingredient in total
+  var famItems = {};
+  Object.keys(menuNames).forEach(function (id) { var f = familyOf(menuNames[id]); (famItems[f] = famItems[f] || []).push(id); });
+  var baseByFamily = {};
+  Object.keys(famItems).forEach(function (fam) {
+    var best = null, bestTotal = -1;
+    famItems[fam].forEach(function (id) {
+      var total = (recipes[id] || []).reduce(function (s, l) { return s + l.qty; }, 0);
+      if (total > bestTotal) { bestTotal = total; best = id; }
+    });
+    var base = {};
+    (best ? recipes[best] || [] : []).forEach(function (l) { base[l.itemId] = l.qty; });
+    baseByFamily[fam] = base;
+  });
+  var families = Object.keys(byFamily).sort().map(function (fam) {
+    return {
+      family: fam,
+      rows: Object.keys(byFamily[fam]).map(function (id) {
+        var ing = ingById[id];
+        return { name: ing ? ing.name : 'Unknown ingredient', unit: ing ? ing.unit : '', orderQty: byFamily[fam][id], baseQty: baseByFamily[fam][id] || 0 };
+      }).sort(byName)
+    };
+  });
+
+  html += bakeList.length ? '<div class="ad-card" style="padding:0">' + bakeList.map(function (n) {
+    return '<div class="ad-row" style="justify-content:space-between;padding:10px 14px;border-bottom:1px solid #f5f5f4;font-size:14px"><span>' + esc(n) + '</span><b>' + totals[n] + 'x</b></div>';
+  }).join('') + '</div>' : '<div class="ad-empty">No items ordered for this batch.</div>';
+
+  if (bakeList.length) {
+    html += '<h2 class="ad-h2">Ingredients needed</h2>';
+    if (!families.length) html += '<div class="ad-empty">No recipes are set up for the items in this batch, so ingredient needs can\'t be calculated. Add recipes on the COGS tab.</div>';
+    families.forEach(function (f, idx) {
+      html += '<div class="ad-row" style="justify-content:space-between;margin-top:14px"><h3 class="ad-h3" style="margin:0">' + esc(f.family) + '</h3>' +
+        '<label class="ad-row" style="font-size:12px;color:#78716c">Recipe portion <input type="number" min="0" step="0.5" class="ad-in" style="width:92px" placeholder="Order total" data-portion="' + idx + '" value="' + (portions[f.family] === undefined || portions[f.family] === null ? '' : esc(portions[f.family])) + '"></label></div>';
+      if (BAKING_NOTES[f.family]) html += '<ul style="border:1px dashed #d6d3d1;background:#fafaf9;border-radius:10px;padding:10px 12px 10px 28px;font-size:13px;margin:8px 0">' + BAKING_NOTES[f.family].map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('') + '</ul>';
+      html += '<div class="ad-tablewrap"><table class="ad-t"><thead><tr><th>Ingredient</th><th style="text-align:right">Needed for batch</th><th style="text-align:right">Unit</th></tr></thead><tbody id="need-' + idx + '"></tbody></table></div>';
+    });
+  }
+  pane().innerHTML = html;
+  document.getElementById('bakeFilter').innerHTML = multiFilterHtml(dates, state.bakeSel);
+  bindMultiFilter(function (picked) { state.bakeSel = picked; renderBake(); });
+  function fill(idx) {
+    var f = families[idx];
+    var p = portions[f.family];
+    document.getElementById('need-' + idx).innerHTML = f.rows.map(function (r) {
+      var qty = p === null || p === undefined ? r.orderQty : r.baseQty * p;
+      return '<tr><td>' + esc(r.name) + '</td><td style="text-align:right"><b>' + trimNum(qty) + '</b></td><td style="text-align:right;color:#78716c">' + esc(r.unit) + '</td></tr>';
+    }).join('');
+  }
+  families.forEach(function (f, idx) { fill(idx); });
+  pane().querySelectorAll('[data-portion]').forEach(function (el) {
+    el.addEventListener('input', function () {
+      var idx = Number(el.getAttribute('data-portion'));
+      portions[families[idx].family] = el.value === '' ? null : Number(el.value);
+      fill(idx);
+    });
+  });
+}
+
+/* ---------------- Inventory ---------------- */
+function neededFor(orders, lineMap) {
+  var needed = {};
+  orders.forEach(function (o) {
+    (o.items || []).forEach(function (item) {
+      (lineMap[item.menu_item_id] || []).forEach(function (l) { needed[l.itemId] = (needed[l.itemId] || 0) + l.qty * item.qty; });
+    });
+  });
+  return needed;
+}
+function invTableHtml(table, items, needed) {
+  var ed = state.invEdit && state.invEdit.table === table ? state.invEdit : null;
+  var rows = items.slice().sort(byName).map(function (it) {
+    var need = needed[it.id] || 0;
+    var toBuy = Math.max(0, need - it.stock);
+    if (ed && ed.id === it.id) {
+      return '<tr><td><input class="ad-in" data-ie="name" value="' + esc(ed.name) + '" style="width:100%;box-sizing:border-box"></td><td><input class="ad-in" type="number" data-ie="stock" value="' + esc(ed.stock) + '" style="width:90px"></td>' +
+        '<td>' + esc(it.unit || '-') + '</td><td class="muted">-</td><td class="muted">-</td><td style="white-space:nowrap"><button class="ad-btn primary" data-isave="1">Save</button> <button class="ad-btn" data-icancel="1">Cancel</button></td></tr>';
+    }
+    return '<tr' + (toBuy > 0 ? ' class="ad-red"' : '') + '><td class="strong">' + esc(it.name) + '</td><td>' + trimNum(it.stock) + '</td><td>' + esc(it.unit || '-') + '</td><td>' + trimNum(need) + '</td>' +
+      '<td>' + (toBuy > 0 ? '<span class="ad-buy">Buy ' + trimNum(toBuy) + ' ' + esc(it.unit) + '</span>' : '-') + '</td>' +
+      '<td style="white-space:nowrap"><button class="ad-btn" data-iedit="' + table + '|' + esc(it.id) + '">Edit</button> <button class="ad-btn" style="color:#dc2626" data-idel="' + table + '|' + esc(it.id) + '">Delete</button></td></tr>';
+  }).join('');
+  return '<div class="ad-tablewrap"><table class="ad-t"><thead><tr><th>Name</th><th>Stock</th><th>Unit</th><th>Needed for batch</th><th>To buy</th><th></th></tr></thead><tbody>' +
+    (rows || '<tr><td colspan="6" class="muted">Nothing here yet. Add items on the COGS tab.</td></tr>') + '</tbody></table></div>';
+}
+function renderInventory() {
+  var dates = orderDates(true);
+  state.invSel = pickSelection(state.invSel, dates);
+  var orders = state.orders.filter(function (o) { return state.invSel.indexOf(o.batchDate) !== -1; });
+  var needIng = neededFor(orders, recipeLinesByMenu(state.d.recipes));
+  var needPack = neededFor(orders, recipeLinesByMenu(state.d.packagingRecipes));
+
+  var html = notepadHtml('inventory') +
+    '<div class="ad-row" style="justify-content:space-between;margin:14px 0"><p class="ad-note" style="margin:0">&quot;Needed for batch&quot; and &quot;To buy&quot; are calculated for the batch selected here.</p><div id="invFilter"></div></div>';
+  if (!dates.length) html += '<p class="ad-note">No open batches yet. &quot;Needed for batch&quot; and &quot;To buy&quot; will show once there are orders for an upcoming batch.</p>';
+  html += '<h1 style="font-size:20px;margin:0 0 8px;font-family:inherit">Ingredients</h1>' + invTableHtml('ingredients', state.d.ingredients, needIng) +
+    '<h2 class="ad-h2">Packaging</h2>' + invTableHtml('packaging_items', state.d.packaging, needPack);
+  pane().innerHTML = html;
+  bindNotepad('inventory');
+  if (dates.length) {
+    document.getElementById('invFilter').innerHTML = multiFilterHtml(dates, state.invSel);
+    bindMultiFilter(function (picked) { state.invSel = picked; renderInventory(); });
+  }
+  pane().querySelectorAll('[data-iedit]').forEach(function (el) {
+    el.addEventListener('click', function () {
+      var parts = el.getAttribute('data-iedit').split('|');
+      var list = parts[0] === 'ingredients' ? state.d.ingredients : state.d.packaging;
+      var it = mapBy(list, 'id')[parts[1]];
+      if (it) { state.invEdit = { table: parts[0], id: it.id, name: it.name, stock: it.stock }; renderInventory(); }
+    });
+  });
+  pane().querySelectorAll('[data-ie]').forEach(function (el) {
+    el.addEventListener('input', function () { state.invEdit[el.getAttribute('data-ie')] = el.value; });
+  });
+  pane().querySelectorAll('[data-icancel]').forEach(function (el) { el.addEventListener('click', function () { state.invEdit = null; renderInventory(); }); });
+  pane().querySelectorAll('[data-isave]').forEach(function (el) {
+    el.addEventListener('click', function () {
+      var e = state.invEdit;
+      el.disabled = true;
+      run('adminUpdateRow', [state.token, e.table, e.id, { name: e.name, stock: e.stock }], function (res) {
+        if (!res.ok) { toast(res.error || 'Could not save.'); el.disabled = false; return; }
+        toast('Saved');
+        state.invEdit = null;
+        reloadData(renderCurrent);
+      });
+    });
+  });
+  pane().querySelectorAll('[data-idel]').forEach(function (el) {
+    el.addEventListener('click', function () {
+      var parts = el.getAttribute('data-idel').split('|');
+      var list = parts[0] === 'ingredients' ? state.d.ingredients : state.d.packaging;
+      var it = mapBy(list, 'id')[parts[1]];
+      if (!it || !window.confirm('Delete ' + it.name + '? Its recipe lines are removed too. This can\'t be undone.')) return;
+      save('adminDeleteRow', [state.token, parts[0], parts[1]], 'Deleted', function () { reloadData(renderCurrent); });
+    });
+  });
+}
+
+/* ---------------- COGS ---------------- */
+var RC = {
+  ingredients: { label: 'ingredient', kind: 'ingredient', items: function () { return state.d.ingredients; }, lines: function () { return state.d.recipes; }, setLines: function (v) { state.d.recipes = v; } },
+  packaging_items: { label: 'packaging item', kind: 'packaging', items: function () { return state.d.packaging; }, lines: function () { return state.d.packagingRecipes; }, setLines: function (v) { state.d.packagingRecipes = v; } }
+};
+var rq = {};
+function rqFor(table) {
+  var menu = state.d.menuAdmin.slice().sort(byName);
+  var cur = rq[table];
+  if (!cur || !mapBy(menu, 'id')[cur.menuId]) {
+    cur = rq[table] = { menuId: menu[0] ? menu[0].id : '', qty: {} };
+    loadQty(table);
+  }
+  return cur;
+}
+function loadQty(table) {
+  var cur = rq[table];
+  cur.qty = {};
+  RC[table].lines().forEach(function (r) { if (r.menuItemId === cur.menuId) cur.qty[r.itemId] = r.qty; });
+}
+function cogsFor(menuId) {
+  var ing = mapBy(state.d.ingredients, 'id'), pack = mapBy(state.d.packaging, 'id');
+  var ic = 0, pc = 0;
+  state.d.recipes.forEach(function (r) { if (r.menuItemId === menuId && ing[r.itemId]) ic += ing[r.itemId].cost * r.qty; });
+  state.d.packagingRecipes.forEach(function (r) { if (r.menuItemId === menuId && pack[r.itemId]) pc += pack[r.itemId].cost * r.qty; });
+  return { ic: ic, pc: pc, cogs: ic + pc };
+}
+function cogsRowCells(m) {
+  var c = cogsFor(m.id), margin = m.price - c.cogs, pct = m.price > 0 ? margin / m.price * 100 : 0;
+  return { ic: idr(c.ic), pc: idr(c.pc), cogs: idr(c.cogs), margin: idr(margin) + ' <span style="font-size:11px;color:#a8a29e">(' + pct.toFixed(0) + '%)</span>' };
+}
+function recalcCogsDom() {
+  state.d.menuAdmin.forEach(function (m) {
+    var c = cogsRowCells(m);
+    [['ic', c.ic], ['pc', c.pc], ['cogs', c.cogs], ['margin', c.margin]].forEach(function (pair) {
+      var el = document.getElementById('cg-' + pair[0] + '-' + m.id);
+      if (el) el.innerHTML = pair[1];
+    });
+  });
+  Object.keys(RC).forEach(function (table) {
+    var cur = rq[table];
+    if (!cur) return;
+    var total = 0;
+    RC[table].items().forEach(function (it) {
+      var line = (cur.qty[it.id] || 0) * it.cost;
+      total += line;
+      var el = document.getElementById('rl-' + table + '-' + it.id);
+      if (el) el.textContent = line > 0 ? 'Rp ' + dec2(line) : '-';
+    });
+    var t = document.getElementById('rt-' + table);
+    if (t) t.textContent = 'Rp ' + dec2(total);
+  });
+}
+function recipeEditorHtml(table) {
+  var cfg = RC[table], menu = state.d.menuAdmin.slice().sort(byName);
+  if (!menu.length) return '<p class="ad-note">Add a menu item first to define its recipe.</p>';
+  var cur = rqFor(table);
+  var items = cfg.items().slice().sort(byName);
+  var cell = function (it, f, val, w, ph) { return '<input class="ad-cell" data-rc="' + table + '" data-id="' + esc(it.id) + '" data-f="' + f + '" value="' + esc(val) + '"' + (ph ? ' placeholder="' + ph + '"' : '') + ' style="width:' + w + 'px">'; };
+  var rows = items.map(function (it) {
+    return '<tr><td>' + cell(it, 'name', it.name, 130) + '</td><td>' + cell(it, 'brand', it.brand, 112, '-') + '</td><td>' + cell(it, 'remark', it.remark, 112, '-') + '</td>' +
+      '<td><span class="ad-money"><span>Rp</span><input class="ad-cell" type="number" min="0" step="any" data-rc="' + table + '" data-id="' + esc(it.id) + '" data-f="cost" value="' + esc(it.cost) + '" style="width:96px"></span></td>' +
+      '<td>' + cell(it, 'unit', it.unit, 44) + '</td>' +
+      '<td style="border-left:1px solid #e7e5e4"><input class="ad-in" type="number" min="0" step="any" data-rq="' + table + '" data-id="' + esc(it.id) + '" value="' + (cur.qty[it.id] || 0) + '" style="width:80px"></td>' +
+      '<td style="text-align:right;color:#57534e;width:140px" id="rl-' + table + '-' + esc(it.id) + '"></td></tr>';
+  }).join('');
+  return '<div class="ad-card"><select class="ad-sel" data-rmenu="' + table + '" style="width:100%;max-width:420px">' +
+    menu.map(function (m) { return '<option value="' + esc(m.id) + '"' + (m.id === cur.menuId ? ' selected' : '') + '>' + esc(m.name) + '</option>'; }).join('') + '</select>' +
+    '<div class="ad-tablewrap" style="border:0;margin-top:8px"><table class="ad-t"><thead><tr><th>Item</th><th>Brand/Supplier</th><th>Remark</th><th>Cost/unit</th><th>Unit</th><th>Qty/Portion</th><th style="text-align:right">Cost</th></tr></thead><tbody>' +
+    (rows || '<tr><td colspan="7" class="muted">No ' + cfg.label + 's yet. Add one below.</td></tr>') + '</tbody></table></div>' +
+    '<div class="ad-row" style="justify-content:flex-end;border-top:1px solid #e7e5e4;padding-top:8px;margin-top:6px;font-size:14px"><b>Total cost</b><b id="rt-' + table + '"></b></div>' +
+    '<div class="ad-row" style="margin-top:8px"><button class="ad-btn primary" data-rsave="' + table + '">Save recipe</button><span id="rs-' + table + '" style="color:#16a34a;font-size:13px"></span></div>' +
+    '<div style="border:1px dashed #d6d3d1;border-radius:10px;padding:10px;margin-top:12px"><p class="ad-label">Add new ' + cfg.label + '</p><div class="ad-row">' +
+    '<input class="ad-in" placeholder="Name" id="ni-name-' + table + '" style="width:160px"><input class="ad-in" placeholder="Unit (g, pcs...)" id="ni-unit-' + table + '" style="width:110px">' +
+    '<span class="ad-money"><span>Rp</span><input class="ad-in" type="number" placeholder="Cost/unit" id="ni-cost-' + table + '" style="width:110px"></span>' +
+    '<button class="ad-btn primary" data-radd="' + table + '">Add</button></div></div></div>';
+}
+function renderCogs() {
+  var menu = state.d.menuAdmin.slice().sort(byName);
+  var rows = menu.map(function (m) {
+    return '<tr><td class="strong">' + esc(m.name) + '</td><td><span class="ad-money"><span>Rp</span><input class="ad-in" type="number" min="0" step="any" data-cprice="' + esc(m.id) + '" value="' + esc(m.price) + '" style="width:120px"></span></td>' +
+      '<td id="cg-ic-' + esc(m.id) + '"></td><td id="cg-pc-' + esc(m.id) + '"></td><td class="strong" id="cg-cogs-' + esc(m.id) + '"></td><td id="cg-margin-' + esc(m.id) + '"></td></tr>';
+  }).join('');
+  pane().innerHTML =
+    '<h1 style="font-size:20px;margin:0 0 6px;font-family:inherit">Cost of goods sold</h1><p class="ad-note">Computed from the ingredient and packaging recipes below (cost/unit x qty/unit, summed). Price is editable here.</p>' +
+    '<div class="ad-tablewrap"><table class="ad-t"><thead><tr><th>Menu item</th><th>Price</th><th>Ingredient cost</th><th>Packaging cost</th><th>COGS</th><th>Margin</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    '<h2 class="ad-h2">Recipes</h2><p class="ad-note">Define how much of each ingredient one unit of a menu item uses. This drives ingredient deduction when a batch is closed.</p>' + recipeEditorHtml('ingredients') +
+    '<h2 class="ad-h2">Packaging</h2><p class="ad-note">Define how much of each packaging item one unit of a menu item uses.</p>' + recipeEditorHtml('packaging_items');
+  recalcCogsDom();
+  var byId = mapBy(state.d.menuAdmin, 'id');
+
+  pane().querySelectorAll('[data-cprice]').forEach(function (el) {
+    var m = byId[el.getAttribute('data-cprice')];
+    el.addEventListener('input', function () { m.price = parseNum(el.value); recalcCogsDom(); });
+    el.addEventListener('change', function () { save('adminUpdateRow', [state.token, 'menu_items', m.id, { price: parseNum(el.value) }], 'Price saved'); });
+  });
+  pane().querySelectorAll('[data-rmenu]').forEach(function (el) {
+    el.addEventListener('change', function () { var t = el.getAttribute('data-rmenu'); rq[t].menuId = el.value; loadQty(t); renderCogs(); });
+  });
+  pane().querySelectorAll('[data-rq]').forEach(function (el) {
+    el.addEventListener('input', function () { var t = el.getAttribute('data-rq'); rq[t].qty[el.getAttribute('data-id')] = parseNum(el.value); recalcCogsDom(); });
+  });
+  pane().querySelectorAll('[data-rc]').forEach(function (el) {
+    el.addEventListener('change', function () {
+      var table = el.getAttribute('data-rc'), id = el.getAttribute('data-id'), f = el.getAttribute('data-f');
+      var it = mapBy(RC[table].items(), 'id')[id];
+      var col = { name: 'name', brand: 'brand_supplier', remark: 'remark', unit: 'unit', cost: 'cost_per_unit' }[f];
+      var value = f === 'cost' ? parseNum(el.value) : el.value;
+      if (f === 'cost') it.cost = value; else it[f] = value;
+      var patch = {}; patch[col] = value;
+      save('adminUpdateRow', [state.token, table, id, patch], 'Saved');
+      if (f === 'cost') recalcCogsDom();
+    });
+  });
+  pane().querySelectorAll('[data-rsave]').forEach(function (el) {
+    el.addEventListener('click', function () {
+      var table = el.getAttribute('data-rsave'), cur = rq[table];
+      var lines = Object.keys(cur.qty).filter(function (k) { return cur.qty[k] > 0; }).map(function (k) { return { itemId: k, qtyPerUnit: cur.qty[k] }; });
+      el.disabled = true;
+      run('adminSaveRecipe', [state.token, RC[table].kind, cur.menuId, lines], function (res) {
+        el.disabled = false;
+        if (!res.ok) { toast(res.error || 'Could not save the recipe.'); return; }
+        var keep = RC[table].lines().filter(function (r) { return r.menuItemId !== cur.menuId; });
+        lines.forEach(function (l) { keep.push({ menuItemId: cur.menuId, itemId: l.itemId, qty: l.qtyPerUnit }); });
+        RC[table].setLines(keep);
+        recalcCogsDom();
+        var s = document.getElementById('rs-' + table);
+        if (s) { s.textContent = 'Saved.'; setTimeout(function () { s.textContent = ''; }, 2000); }
+      });
+    });
+  });
+  pane().querySelectorAll('[data-radd]').forEach(function (el) {
+    el.addEventListener('click', function () {
+      var table = el.getAttribute('data-radd');
+      var name = document.getElementById('ni-name-' + table).value;
+      if (!name.trim()) { toast('Please enter a name.'); return; }
+      el.disabled = true;
+      run('adminAddRow', [state.token, table, { name: name, unit: document.getElementById('ni-unit-' + table).value, cost: document.getElementById('ni-cost-' + table).value, stock: 0 }], function (res) {
+        if (!res.ok) { el.disabled = false; toast(res.error || 'Could not add.'); return; }
+        toast('Added');
+        reloadData(renderCurrent);
+      });
+    });
+  });
+}
+
+/* ---------------- Menu & Pricelist ---------------- */
+function salePrice(m) { return Math.round(m.price * (1 - Math.min(100, Math.max(0, m.discount)) / 100)); }
+function renderMenu() {
+  var items = state.d.menuAdmin.slice().sort(byName);
+  var lbl = function (t) { return '<label class="ad-label" style="display:block">' + t + '</label>'; };
+  var inp = function (m, f, val, extra) { return '<input class="ad-in" style="width:100%;box-sizing:border-box" data-mf="' + f + '" data-id="' + esc(m.id) + '" value="' + esc(val) + '" ' + (extra || '') + '>'; };
+  pane().innerHTML = '<h1 style="font-size:20px;margin:0 0 6px;font-family:inherit">Menu &amp; Pricelist</h1>' +
+    '<p class="ad-note">Price, discount, description, size/format, allergens, and a photo URL for each item on the public <a href="' + esc(BASE_URL) + '?page=pricelist" target="_blank" rel="noopener">pricelist</a> page. Saves when you leave a field. Recipes are managed on the COGS tab.</p>' +
+    items.map(function (m) {
+      return '<div class="ad-card ad-grid2">' +
+        '<div>' + lbl('Name') + inp(m, 'name', m.name) + '</div>' +
+        '<div>' + lbl('Price') + '<span class="ad-money" style="display:block"><span>Rp</span>' + inp(m, 'price', m.price, 'type="number" min="0" step="any"') + '</span></div>' +
+        '<div>' + lbl('Discount %') + inp(m, 'discount', m.discount, 'type="number" min="0" max="100" step="any"') + '<p class="ad-note" style="margin:4px 0 0;font-size:12px" id="mp-' + esc(m.id) + '"></p></div>' +
+        '<div>' + lbl('Size / format (e.g. &quot;&#8960; 16cm&quot;)') + inp(m, 'sizeLabel', m.sizeLabel, 'placeholder="Leave blank if not applicable"') + '</div>' +
+        '<div class="full">' + lbl('Description') + '<textarea class="ad-ta" rows="2" data-mf="description" data-id="' + esc(m.id) + '">' + esc(m.description) + '</textarea></div>' +
+        '<div>' + lbl('Allergens (comma-separated)') + inp(m, 'allergens', m.allergens, 'placeholder="egg, dairy, wheat"') + '</div>' +
+        '<div>' + lbl('Photo URL') + inp(m, 'imageUrl', m.imageUrl, 'placeholder="https://..."') + '</div></div>';
+    }).join('');
+  function sale(m) { var el = document.getElementById('mp-' + m.id); if (el) el.textContent = m.discount > 0 ? 'Sale price: ' + idr(salePrice(m)) : ''; }
+  var byId = mapBy(state.d.menuAdmin, 'id');
+  items.forEach(sale);
+  var COL = { name: 'name', price: 'price', discount: 'discount_percent', sizeLabel: 'size_label', description: 'description', allergens: 'allergens', imageUrl: 'image_url' };
+  pane().querySelectorAll('[data-mf]').forEach(function (el) {
+    var m = byId[el.getAttribute('data-id')], f = el.getAttribute('data-mf');
+    var numeric = f === 'price' || f === 'discount';
+    el.addEventListener('input', function () { m[f] = numeric ? parseNum(el.value) : el.value; sale(m); });
+    el.addEventListener('change', function () {
+      var patch = {}; patch[COL[f]] = numeric ? parseNum(el.value) : el.value;
+      save('adminUpdateRow', [state.token, 'menu_items', m.id, patch], 'Saved');
+    });
+  });
+}
+
+/* ---------------- Finance ---------------- */
+function financePreview(date) {
+  var orders = state.orders.filter(function (o) { return o.batchDate === date; });
+  var paid = orders.filter(function (o) { return o.paid; });
+  var revenue = paid.reduce(function (s, o) { return s + o.grandTotal; }, 0);
+  var ing = mapBy(state.d.ingredients, 'id'), pack = mapBy(state.d.packaging, 'id');
+  var rIng = recipeLinesByMenu(state.d.recipes), rPack = recipeLinesByMenu(state.d.packagingRecipes);
+  var ic = 0, pc = 0;
+  orders.forEach(function (o) {
+    (o.items || []).forEach(function (item) {
+      (rIng[item.menu_item_id] || []).forEach(function (l) { ic += l.qty * item.qty * (ing[l.itemId] ? ing[l.itemId].cost : 0); });
+      (rPack[item.menu_item_id] || []).forEach(function (l) { pc += l.qty * item.qty * (pack[l.itemId] ? pack[l.itemId].cost : 0); });
+    });
+  });
+  var menuTotals = {};
+  paid.forEach(function (o) {
+    (o.items || []).forEach(function (i) {
+      var e = menuTotals[i.name] = menuTotals[i.name] || { qty: 0, revenue: 0 };
+      e.qty += i.qty; e.revenue += i.qty * i.price;
+    });
+  });
+  var breakdown = Object.keys(menuTotals).sort().map(function (n) { return { name: n, qty: menuTotals[n].qty, revenue: menuTotals[n].revenue }; });
+  return { revenue: revenue, ic: ic, pc: pc, breakdown: breakdown, totalQty: breakdown.reduce(function (s, b) { return s + b.qty; }, 0) };
+}
+function renderFinance() {
+  var open = orderDates(true);
+  if (state.finDate && open.indexOf(state.finDate) === -1) state.finDate = '';
+  if (!state.finDate) { state.finDate = open[0] || ''; state.finOther = 0; state.finNote = ''; }
+  var html = '<div class="ad-row" style="justify-content:space-between"><h1 style="font-size:20px;margin:0;font-family:inherit">Open batches</h1>' +
+    (open.length ? '<select class="ad-sel" id="finSel">' + open.map(function (d) { return '<option value="' + esc(d) + '"' + (d === state.finDate ? ' selected' : '') + '>' + esc(dateLabel(d)) + '</option>'; }).join('') + '</select>' : '') + '</div>';
+  var pv = null;
+  if (!open.length) html += '<div class="ad-empty" style="margin-top:10px">No open batches to close right now.</div>';
+  else {
+    pv = financePreview(state.finDate);
+    html += '<div class="ad-card" style="margin-top:10px"><h3 class="ad-h3" style="margin-top:0">' + esc(dateLabel(state.finDate)) + '</h3><div class="ad-grid2" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr));font-size:13px">' +
+      '<div><div style="color:#78716c">Revenue (paid)</div><b>' + esc(idr(pv.revenue)) + '</b></div><div><div style="color:#78716c">Ingredient cost</div><b>' + esc(idr(pv.ic)) + '</b></div>' +
+      '<div><div style="color:#78716c">Packaging cost</div><b>' + esc(idr(pv.pc)) + '</b></div>' +
+      '<div><div style="color:#78716c">Other costs</div><input class="ad-in" type="number" id="finOther" value="' + esc(state.finOther || 0) + '" style="width:100%;box-sizing:border-box"></div>' +
+      '<div><div style="color:#78716c">Est. profit</div><b id="finProfit"></b></div></div>' +
+      (pv.breakdown.length ? '<div style="border:1px solid #e7e5e4;border-radius:8px;margin-top:10px">' + pv.breakdown.map(function (b) {
+        return '<div class="ad-row" style="justify-content:space-between;padding:8px 12px;border-bottom:1px solid #f5f5f4;font-size:13px"><span>' + b.qty + 'x ' + esc(b.name) + '</span><b>' + esc(idr(b.revenue)) + '</b></div>';
+      }).join('') + '<div class="ad-row" style="justify-content:space-between;padding:8px 12px;font-size:13px"><span>Total quantity ordered</span><b>' + pv.totalQty + '</b></div></div>' : '') +
+      '<input class="ad-in" id="finNote" placeholder="Other costs note (optional)" value="' + esc(state.finNote || '') + '" style="width:100%;box-sizing:border-box;margin-top:10px">' +
+      '<p class="ad-err" id="finErr"></p><button class="ad-btn primary" id="finClose">Close batch</button>' +
+      '<p class="ad-note" style="margin:8px 0 0">Closing records the batch and deducts the ingredients and packaging used from stock. It can\'t be undone.</p></div>';
+  }
+  var hist = state.d.batches.slice().sort(function (a, b) { return a.batchDate < b.batchDate ? 1 : -1; });
+  html += '<h2 class="ad-h2">Batch history</h2>';
+  if (!hist.length) html += '<div class="ad-empty">No batches closed yet.</div>';
+  else {
+    var T = { revenue: 0, ic: 0, pc: 0, other: 0, profit: 0 };
+    hist.forEach(function (b) { T.revenue += b.revenue; T.ic += b.ingredientCost; T.pc += b.packagingCost; T.other += b.otherCosts; T.profit += b.profit; });
+    html += '<div class="ad-tablewrap"><table class="ad-t"><thead><tr><th>Batch</th><th>Revenue</th><th>Ingredient cost</th><th>Packaging cost</th><th>Other costs</th><th>Profit</th></tr></thead><tbody>' +
+      hist.map(function (b) {
+        return '<tr><td class="strong">' + esc(dateLabel(b.batchDate)) + '</td><td>' + esc(idr(b.revenue)) + '</td><td>' + esc(idr(b.ingredientCost)) + '</td><td>' + esc(idr(b.packagingCost)) + '</td><td>' + esc(idr(b.otherCosts)) +
+          (b.otherCostsNote ? ' <span style="color:#a8a29e">(' + esc(b.otherCostsNote) + ')</span>' : '') + '</td><td class="strong">' + esc(idr(b.profit)) + '</td></tr>';
+      }).join('') + '<tr class="ad-tot"><td>Total</td><td>' + esc(idr(T.revenue)) + '</td><td>' + esc(idr(T.ic)) + '</td><td>' + esc(idr(T.pc)) + '</td><td>' + esc(idr(T.other)) + '</td><td>' + esc(idr(T.profit)) + '</td></tr></tbody></table></div>';
+  }
+  pane().innerHTML = html;
+  if (!pv) return;
+  function profit() { var el = document.getElementById('finProfit'); if (el) el.textContent = idr(pv.revenue - pv.ic - pv.pc - parseNum(state.finOther)); }
+  profit();
+  document.getElementById('finSel').addEventListener('change', function (e) { state.finDate = e.target.value; state.finOther = 0; state.finNote = ''; renderFinance(); });
+  document.getElementById('finOther').addEventListener('input', function (e) { state.finOther = e.target.value; profit(); });
+  document.getElementById('finNote').addEventListener('input', function (e) { state.finNote = e.target.value; });
+  document.getElementById('finClose').addEventListener('click', function () {
+    var btn = document.getElementById('finClose');
+    if (!window.confirm('Close ' + dateLabel(state.finDate) + '? This deducts the ingredients and packaging used from stock and can\'t be undone.')) return;
+    btn.disabled = true;
+    run('adminCloseBatch', [state.token, state.finDate, parseNum(state.finOther), state.finNote || ''], function (res) {
+      if (!res.ok) { btn.disabled = false; document.getElementById('finErr').textContent = res.error || 'Could not close the batch.'; return; }
+      toast('Batch closed');
+      state.finDate = '';
+      reloadData(renderCurrent);
+    });
+  });
+}
+</script>

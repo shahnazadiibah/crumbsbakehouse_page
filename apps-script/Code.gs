@@ -33,6 +33,15 @@ var WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Fr
 /* ------------------------------------------------------------------ */
 
 function doGet(e) {
+  // JSON for the static website (GitHub Pages): menu, pricelist, dates, delivery options.
+  if (e && e.parameter && e.parameter.api === 'site') {
+    return jsonOut_({
+      ok: true,
+      order: getOrderPageData_(),
+      pricelist: getPricelistItems_(),
+      whatsappUrl: getWhatsAppAdminUrl_()
+    });
+  }
   var page = (e && e.parameter && e.parameter.page) || 'links';
   if (page === 'pricelist') {
     return renderPage_('pricelist', 'Menu & Pricelist - Crumbs Bakehouse', { items: getPricelistItems_() });
@@ -45,6 +54,21 @@ function doGet(e) {
     return renderPage_('admin', 'Admin - Crumbs Bakehouse', {});
   }
   return renderPage_('links', 'Crumbs Bakehouse', { whatsappUrl: getWhatsAppAdminUrl_() });
+}
+
+// Orders from the static website arrive here as a JSON POST (sent as text/plain).
+function doPost(e) {
+  var input;
+  try {
+    input = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+  } catch (err) {
+    return jsonOut_({ ok: false, error: 'Invalid request.' });
+  }
+  return jsonOut_(submitOrder(input));
+}
+
+function jsonOut_(value) {
+  return ContentService.createTextOutput(JSON.stringify(value)).setMimeType(ContentService.MimeType.JSON);
 }
 
 function renderPage_(file, title, vars) {

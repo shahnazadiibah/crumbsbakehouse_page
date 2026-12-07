@@ -68,7 +68,8 @@ function adminGuard_(token, fn) {
     return fn();
   } catch (err) {
     Logger.log(err && err.stack ? err.stack : String(err));
-    return { ok: false, error: 'Something went wrong. Please try again.' };
+    // Only a logged-in admin reaches this point, so the real reason is shown to help fix it.
+    return { ok: false, error: 'Something went wrong: ' + (err && err.message ? err.message : String(err)) };
   }
 }
 
@@ -119,7 +120,12 @@ function adminGetData(token) {
     var menu = getCatalog_().menu.map(function (m) {
       return { id: m.id, name: m.name, price: m.price };
     });
-    return { ok: true, orders: orders, menu: menu, today: todayWIB_() };
+    var result = adminExtraData_(); // inventory, recipes, menu details, finance, dates, notes
+    result.ok = true;
+    result.orders = orders;
+    result.menu = menu;
+    result.today = todayWIB_();
+    return result;
   });
 }
 

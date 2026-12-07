@@ -5,11 +5,9 @@ form with QRIS payment and the WhatsApp confirmation) running on Google
 Apps Script, with a Google Sheet as the database. No Supabase and no
 Netlify needed for the pages or the orders.
 
-**Admin:** an owner-only orders page at `.../exec?page=admin` (password login,
-orders table, edit, copy invoice, print delivery labels, CSV export), see
-"The admin page" below. **Not included:** the baking guide, inventory, COGS,
-finance, menu/date editors and notepads. Manage the menu and dates directly
-in the Google Sheet.
+**Admin:** an owner-only page at `.../exec?page=admin` with the same tabs as the
+old site: Orders, Baking Guide, Inventory, COGS, Menu & Pricelist and Finance.
+See "The admin page" below.
 
 ## Files
 
@@ -22,12 +20,14 @@ without the extension (`Code`, `style`, ...).
 | `Code.gs` | Script | Pages, business rules, order saving |
 | `Setup.gs` | Script | Creates the sheets and fills in your current menu |
 | `Admin.gs` | Script | The admin page's login and order editing |
+| `AdminData.gs` | Script | Inventory, recipes, menu, finance, dates and notes for the admin tabs |
 | `HeaderImage.gs` | Script | The built-in header photo (a long line of text, that is normal) |
 | `style.html` | HTML | Shared styling |
 | `links.html` | HTML | The link hub page |
 | `pricelist.html` | HTML | The menu & pricelist page |
 | `order.html` | HTML | The pre-order form |
-| `admin.html` | HTML | The admin orders page |
+| `admin.html` | HTML | The admin page (login, tabs, Orders tab) |
+| `admin-tabs.html` | HTML | The other admin tabs |
 | `appsscript.json` | manifest | Optional, see step 3 |
 
 ## Step by step
@@ -57,10 +57,10 @@ For each `.gs` file: click **+** next to Files > **Script**, name it (no
 extension), paste the contents. For `Code.gs`, replace what is already there.
 
 For each `.html` file: click **+** > **HTML**, name it (`style`, `links`,
-`pricelist`, `order`, `admin`), select everything in the new file, paste the contents.
+`pricelist`, `order`, `admin`, `admin-tabs`), select everything in the new file, paste the contents.
 
-You should end up with 9 files: `Code`, `Setup`, `Admin`, `HeaderImage`, `style`,
-`links`, `pricelist`, `order`, `admin`. Press **Ctrl/Cmd + S** to save.
+You should end up with 11 files: `Code`, `Setup`, `Admin`, `AdminData`, `HeaderImage`, `style`,
+`links`, `pricelist`, `order`, `admin`, `admin-tabs`. Press **Ctrl/Cmd + S** to save.
 
 ### 5. Run the setup once
 
@@ -135,7 +135,25 @@ password you choose > **Save**. The password is never in the code. After 5 wrong
 attempts the login is locked for 5 minutes. A login lasts up to 6 hours (or until you
 press Log out).
 
-What you can do there:
+The tabs:
+
+- **Orders:** pre-order dates calendar (click a date to open or close it), + Add order
+  (for phone/WhatsApp orders), the orders table below, and a notepad.
+- **Baking Guide:** item totals and ingredients needed for the selected date(s), per
+  product family, with the baking notes and a "recipe portion" calculator.
+- **Inventory:** stock, needed for batch and to buy, for ingredients and packaging, plus a notepad.
+- **COGS:** cost per menu item and margin (price editable), and the ingredient and
+  packaging recipe editors (edit names, brand, remark, cost, unit; add new items).
+- **Menu & Pricelist:** name, price, discount, size, description, allergens, photo link.
+  Changes show on the public pages right away.
+- **Finance:** close a batch (records revenue from paid orders, costs and profit, and
+  deducts the stock used), and the batch history with totals.
+
+The admin data lives in the sheets `ingredients`, `recipes`, `packaging_items`,
+`packaging_recipes`, `batch_history` and `admin_notes`. If you set up before these
+existed, run `setupSheets` once more: it adds the missing sheets and leaves the rest alone.
+
+On the Orders tab:
 
 - Pick a delivery date (or All dates) and see the item totals, revenue and unpaid count.
 - Tick **paid**, set **status**, move an order to another date.
@@ -189,3 +207,20 @@ after an order is placed.
 - **Downloads in the sandbox.** Google shows the page inside a frame. If the "Download QR code" button does nothing on someone's phone, the page tells them to press and hold the QR code to save it.
 - **Customer text is treated as plain text** in the sheet (a name that starts with `=` cannot become a formula).
 - **Who owns it.** Orders are written as the Google account that deployed the script. If you ever remove that account, the app stops.
+
+## The public website (GitHub Pages)
+
+Instagram's in-app browser shows Apps Script pages as a blank page. So the
+customer pages are also published as a plain website from the `docs/` folder
+of this repo, on GitHub Pages. That site loads the menu from, and sends orders
+to, the Apps Script web app (`?api=site` and `doPost` in `Code.gs`). The admin
+page stays on Apps Script.
+
+- Pages: `index.html` (link hub), `menu.html`, `order.html`.
+- `docs/` is generated: after changing `links.html`, `pricelist.html`, `order.html`
+  or `style.html`, run `node apps-script/build-site.mjs` from the repo root, then commit and push.
+- The Apps Script URL is set at the top of `build-site.mjs`. Keep redeploying as a new
+  version of the same deployment so it never changes.
+- Turn it on once: GitHub repo > **Settings > Pages** > Source: **Deploy from a branch**,
+  Branch: `main`, folder: `/docs` > **Save**. The site appears at
+  `https://shahnazadiibah.github.io/crumbsbakehouse_page/` after a minute or two.
