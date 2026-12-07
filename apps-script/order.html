@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <base target="_top">
+    <meta charset="utf-8">
+    <?!= include('style') ?>
+  </head>
+  <body>
+    <div class="page">
+      <header class="header">
+        <img class="hero" src="<?!= headerImage ?>" alt="Crumbs Bakehouse">
+        <h1 class="brand">Crumbs Bakehouse Pre-Order</h1>
+        <p class="intro">
+          You're one step away from our warm, freshly baked treat! Fill out the form below and let us know
+          what we'd love to bake fresh for you.
+        </p>
+      </header>
+
+      <form id="orderForm" class="card" novalidate>
+        <section>
+          <h2 class="section-title">1. Your details</h2>
+          <div class="stack">
+            <input id="customerName" class="field" type="text" placeholder="Full name" autocomplete="name">
+            <input id="contact" class="field" type="text" placeholder="WhatsApp number" autocomplete="tel">
+          </div>
+        </section>
+
+        <section>
+          <h2 class="section-title">2. Order</h2>
+          <div id="items"></div>
+        </section>
+
+        <section>
+          <h2 class="section-title">3. Greeting card</h2>
+          <textarea id="greeting" class="field" rows="2" placeholder="Write a short message for the greeting card (optional)"></textarea>
+        </section>
+
+        <section>
+          <h2 class="section-title" style="margin-bottom: 4px">4. Delivery date</h2>
+          <p class="section-hint" style="margin-top: 0">Choose the available delivery date for your order</p>
+          <div id="dateArea"></div>
+        </section>
+
+        <section>
+          <h2 class="section-title">5. Delivery details</h2>
+          <div class="stack">
+            <label class="checkbox-row">
+              <input id="sameRecipient" type="checkbox">
+              Recipient is the same as my details above
+            </label>
+            <input id="deliveryName" class="field" type="text" placeholder="Recipient name">
+            <input id="deliveryPhone" class="field" type="text" placeholder="Recipient phone number">
+            <textarea id="deliveryAddress" class="field" rows="2" placeholder="Delivery address"></textarea>
+          </div>
+        </section>
+
+        <section>
+          <h2 class="section-title">6. Delivery services</h2>
+          <p id="wholeCakeNotice" class="notice" hidden>
+            Whole cakes need careful handling in transit, so only Instant Car, Self Order, or Self Pick Up are
+            available below.
+          </p>
+          <div id="zones"></div>
+          <p class="footnote">*preferred<br>We use Grab/Gojek/Lalamove delivery services</p>
+          <p id="confirmNotice" class="notice" hidden style="margin-top: 8px">
+            The delivery fee for this option isn't fixed &mdash; we'll confirm the exact price with you on WhatsApp.
+            It isn't included in the total below.
+          </p>
+          <input id="pickupTime" class="field small-field" type="text" placeholder="Pick up time estimation" hidden>
+        </section>
+
+        <section>
+          <h2 class="section-title">7. Notes</h2>
+          <textarea id="notes" class="field" rows="2" placeholder="Order notes (optional)"></textarea>
+        </section>
+
+        <section id="summary" class="summary" hidden></section>
+
+        <section class="totals">
+          <div class="row"><span class="muted">Items</span><span id="tItems"></span></div>
+          <div class="row"><span class="muted">Delivery</span><span id="tDelivery"></span></div>
+          <div class="row grand"><span>Total</span><span id="tTotal"></span></div>
+          <p id="tbcNote" class="tbc" hidden>TBC = delivery fee to be confirmed separately via WhatsApp.</p>
+        </section>
+
+        <p id="error" class="error" hidden></p>
+
+        <button id="submitBtn" type="submit" class="btn">Place order</button>
+      </form>
+
+      <div id="confirmCard" class="card confirm" hidden></div>
+    </div>
+
+    <script>
+      (function () {
+        var DATA = <?!= dataJson ?>;
+
+        var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+        var DOWS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+
+        var state = {
+          qty: {},
+          topper: '',
+          zoneId: DATA.zones.length ? DATA.zones[0].id : '',
+          batchDate: DATA.dates.length ? DATA.dates[0].date : '',
+          sameRecipient: false,
+          calOpen: false,
+          viewYear: 0,
+          viewMonth: 0,
+          submitting: false
+        };
+
+        function $(id) { return document.getElementById(id); }
+
+        function esc(value) {
+          return String(value === null || value === undefined ? '' : value)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+
+        function formatIDR(amount) {
+          var n = Math.round(Number(amount) || 0);
+          return (n < 0 ? '-' : '') + 'Rp ' + String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+        }
+
+        function pad(n) { return (n < 10 ? '0' : '') + n; }
+
+        function copyText(text, button) {
+          function fallback() {
+            var ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            try { document.execCommand('copy'); } catch (e) { /* ignore */ }
+            document.body.removeChild(ta);
+          }
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).catch(fallback);
+          } else {
+            fallback();
+          }
+          if (button) {
+            var original = button.textContent;
+            button.textContent = 'Copied!';
+            setTimeout(function () { button.textContent = original; }, 2000);
+          }
+        }
+
+        /* ---------------- derived values ---------------- */
+
+        function menuItems() { return DATA.menu; }
+
+        function hasWholeCake() {
+          return menuItems().some(function (m) { return (state.qty[m.id] || 0) > 0 && m.isWholeCake; });
+        }
+
+        function effectiveZoneId() {
+          if (!hasWholeCake()) return state.zoneId;
+          var allowed = DATA.zones.filter(function (z) { return z.allowedForWholeCake; });
+          var currentAllowed = allowed.some(function (z) { return z.id === state.zoneId; });
+          return currentAllowed ? state.zoneId : (allowed[0] ? allowed[0].id : state.zoneId);
+        }
+
+        function selectedZone() {
+          var id = effectiveZoneId();
+          for (var i = 0; i < DATA.zones.length; i++) if (DATA.zones[i].id === id) return DATA.zones[i];
+          return null;
+        }
+
+        function itemsTotal() {
+          return menuItems().reduce(function (sum, m) { return sum + m.price * (state.qty[m.id] || 0); }, 0);
+        }
+
+        function hasItems() {
+          return menuItems().some(function (m) { return (state.qty[m.id] || 0) > 0; });
+        }
+
+        function batchLabel() {
+          for (var i = 0; i < DATA.dates.length; i++) if (DATA.dates[i].date === state.batchDate) return DATA.dates[i].label;
+          return '';
+        }
+
+        function recipientName() { return state.sameRecipient ? $('customerName').value : $('deliveryName').value; }
+        function recipientPhone() { return state.sameRecipient ? $('contact').value : $('deliveryPhone').value; }
+
+        /* ---------------- rendering ---------------- */
+
+        function renderItems() {
+          var html = menuItems().map(function (m) {
+            var qty = state.qty[m.id] || 0;
+            var price = m.originalPrice
+              ? '<span class="was">' + esc(formatIDR(m.originalPrice)) + '</span><span class="sale">' + esc(formatIDR(m.price)) + '</span>'
+              : '<span>' + esc(formatIDR(m.price)) + '</span>';
+            var topper = m.isWholeCake && qty > 0
+              ? '<input class="field small-field topper" type="text" placeholder="Cake topper text (optional)">'
+              : '';
+            return '<div class="item">' +
+              '<div class="item-row"><div><p class="item-name">' + esc(m.name) + '</p><p class="item-price">' + price + '</p></div>' +
+              '<div class="qty"><button type="button" data-id="' + esc(m.id) + '" data-d="-1" aria-label="Remove one">−</button>' +
+              '<span>' + qty + '</span>' +
+              '<button type="button" data-id="' + esc(m.id) + '" data-d="1" aria-label="Add one">+</button></div></div>' +
+              topper + '</div>';
+          }).join('');
+          var box = $('items');
+          box.innerHTML = html;
+          Array.prototype.forEach.call(box.querySelectorAll('.topper'), function (input) { input.value = state.topper; });
+        }
+
+        function renderZones() {
+          var wholeCake = hasWholeCake();
+          var current = effectiveZoneId();
+          $('zones').innerHTML = DATA.zones.map(function (z) {
+            var disabled = wholeCake && !z.allowedForWholeCake;
+            var selected = current === z.id;
+            return '<label class="zone' + (selected ? ' selected' : '') + (disabled ? ' disabled' : '') + '">' +
+              '<span class="zone-main"><input type="radio" name="zone" value="' + esc(z.id) + '"' + (selected ? ' checked' : '') + (disabled ? ' disabled' : '') + '>' +
+              '<span>' + esc(z.label) + (z.star ? '*' : '') + (z.note ? '<span class="zone-note">' + esc(z.note) + '</span>' : '') + '</span></span>' +
+              '<span class="zone-fee">' + esc(z.feeText) + '</span></label>';
+          }).join('');
+
+          var zone = selectedZone();
+          $('wholeCakeNotice').hidden = !wholeCake;
+          $('confirmNotice').hidden = !(zone && zone.needsConfirmation);
+          $('pickupTime').hidden = !(zone && zone.requiresPickupTime);
+        }
+
+        function renderDate() {
+          var area = $('dateArea');
+          if (!DATA.dates.length) {
+            area.innerHTML = '<p class="section-hint" style="margin:0">No upcoming batches are open for ordering right now. Please check back later.</p>';
+            return;
+          }
+          var html = '<div class="cal-wrap"><button type="button" class="cal-toggle' + (state.calOpen ? ' open' : '') + '" data-act="toggle">' +
+            '<span>' + esc(batchLabel() || 'Select a date') + '</span>' +
+            '<svg viewBox="0 0 20 20" fill="none"><path d="M5 7.5L10 12.5L15 7.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>';
+
+          if (state.calOpen) {
+            var available = {};
+            DATA.dates.forEach(function (d) { available[d.date] = true; });
+            var first = new Date(Date.UTC(state.viewYear, state.viewMonth, 1));
+            var days = new Date(Date.UTC(state.viewYear, state.viewMonth + 1, 0)).getUTCDate();
+            var cells = '';
+            DOWS.forEach(function (w) { cells += '<div class="dow">' + w + '</div>'; });
+            for (var b = 0; b < first.getUTCDay(); b++) cells += '<div></div>';
+            for (var day = 1; day <= days; day++) {
+              var key = state.viewYear + '-' + pad(state.viewMonth + 1) + '-' + pad(day);
+              cells += '<button type="button" data-act="pick" data-date="' + key + '"' +
+                (available[key] ? '' : ' disabled') + (key === state.batchDate ? ' class="sel"' : '') + '>' + day + '</button>';
+            }
+            html += '<div class="cal-backdrop" data-act="close"></div><div class="cal-popup">' +
+              '<div class="cal-head"><button type="button" data-act="prev">‹</button><p>' + MONTHS[state.viewMonth] + ' ' + state.viewYear + '</p><button type="button" data-act="next">›</button></div>' +
+              '<div class="cal-grid">' + cells + '</div></div>';
+          }
+          html += '</div><p class="footnote" style="margin-top: 8px; color:#78716c">Orders will be delivered between 8:00 - 9:00 AM</p>';
+          area.innerHTML = html;
+        }
+
+        function renderSummaryAndTotals() {
+          var zone = selectedZone();
+          var fee = zone ? zone.fee : 0;
+          var needsConfirmation = !!(zone && zone.needsConfirmation);
+          var total = itemsTotal() + fee;
+
+          var summary = $('summary');
+          if (hasItems()) {
+            var lines = menuItems().filter(function (m) { return (state.qty[m.id] || 0) > 0; }).map(function (m) {
+              var qty = state.qty[m.id];
+              var topper = m.isWholeCake && state.topper.trim() ? ' <span class="muted">(Topper: &quot;' + esc(state.topper.trim()) + '&quot;)</span>' : '';
+              return '<div class="row"><span>' + qty + 'x ' + esc(m.name) + topper + '</span><span>' + esc(formatIDR(m.price * qty)) + '</span></div>';
+            }).join('');
+            summary.innerHTML = '<h2 class="section-title" style="margin-bottom:8px">Order summary</h2>' + lines +
+              '<div class="meta"><p>Batch date: ' + esc(batchLabel() || '—') + '</p><p>Delivery: ' + esc(zone ? zone.displayName : '—') + '</p></div>';
+            summary.hidden = false;
+          } else {
+            summary.hidden = true;
+          }
+
+          $('tItems').textContent = formatIDR(itemsTotal());
+          $('tDelivery').textContent = formatIDR(fee) + (needsConfirmation ? ' (TBC)' : '');
+          $('tTotal').textContent = formatIDR(total);
+          $('tbcNote').hidden = !needsConfirmation;
+        }
+
+        function renderAll() {
+          renderItems();
+          renderZones();
+          renderSummaryAndTotals();
+        }
+
+        function showError(message) {
+          var el = $('error');
+          el.textContent = message || '';
+          el.hidden = !message;
+        }
+
+        function syncRecipient() {
+          var same = state.sameRecipient;
+          $('deliveryName').disabled = same;
+          $('deliveryPhone').disabled = same;
+          if (same) {
+            $('deliveryName').value = $('customerName').value;
+            $('deliveryPhone').value = $('contact').value;
+          }
+        }
+
+        /* ---------------- events ---------------- */
+
+        $('items').addEventListener('click', function (e) {
+          var btn = e.target.closest ? e.target.closest('button[data-id]') : null;
+          if (!btn) return;
+          var id = btn.getAttribute('data-id');
+          var delta = Number(btn.getAttribute('data-d'));
+          state.qty[id] = Math.max(0, Math.min(99, (state.qty[id] || 0) + delta));
+          renderAll();
+        });
+
+        $('items').addEventListener('input', function (e) {
+          if (!e.target.classList || !e.target.classList.contains('topper')) return;
+          state.topper = e.target.value;
+          Array.prototype.forEach.call($('items').querySelectorAll('.topper'), function (el) {
+            if (el !== e.target) el.value = state.topper;
+          });
+          renderSummaryAndTotals();
+        });
+
+        $('zones').addEventListener('change', function (e) {
+          if (e.target && e.target.name === 'zone') {
+            state.zoneId = e.target.value;
+            renderZones();
+            renderSummaryAndTotals();
+          }
+        });
+
+        $('dateArea').addEventListener('click', function (e) {
+          var el = e.target.closest ? e.target.closest('[data-act]') : null;
+          if (!el) return;
+          var act = el.getAttribute('data-act');
+          if (act === 'toggle') {
+            state.calOpen = !state.calOpen;
+            if (state.calOpen) {
+              var base = state.batchDate || (DATA.dates[0] && DATA.dates[0].date) || '';
+              var parts = base ? base.split('-').map(Number) : [new Date().getFullYear(), new Date().getMonth() + 1];
+              state.viewYear = parts[0];
+              state.viewMonth = parts[1] - 1;
+            }
+          } else if (act === 'close') {
+            state.calOpen = false;
+          } else if (act === 'prev' || act === 'next') {
+            var d = new Date(Date.UTC(state.viewYear, state.viewMonth + (act === 'next' ? 1 : -1), 1));
+            state.viewYear = d.getUTCFullYear();
+            state.viewMonth = d.getUTCMonth();
+          } else if (act === 'pick') {
+            state.batchDate = el.getAttribute('data-date');
+            state.calOpen = false;
+          }
+          renderDate();
+          renderSummaryAndTotals();
+        });
+
+        $('customerName').addEventListener('input', function () { if (state.sameRecipient) $('deliveryName').value = this.value; });
+        $('contact').addEventListener('input', function () { if (state.sameRecipient) $('deliveryPhone').value = this.value; });
+        $('sameRecipient').addEventListener('change', function () { state.sameRecipient = this.checked; syncRecipient(); });
+
+        $('orderForm').addEventListener('submit', function (e) {
+          e.preventDefault();
+          handleSubmit();
+        });
+
+        /* ---------------- submit ---------------- */
+
+        function handleSubmit() {
+          if (state.submitting) return;
+          showError('');
+
+          var customerName = $('customerName').value;
+          var contact = $('contact').value;
+          var deliveryName = recipientName();
+          var deliveryPhone = recipientPhone();
+          var deliveryAddress = $('deliveryAddress').value;
+          var zone = selectedZone();
+          var needsPickup = !!(zone && zone.requiresPickupTime);
+          var pickupTime = $('pickupTime').value;
+
+          if (!customerName.trim() || !contact.trim()) return showError('Please fill in your name and WhatsApp number.');
+          if (!deliveryName.trim() || !deliveryPhone.trim() || !deliveryAddress.trim()) return showError('Please fill in the delivery name, phone number, and address.');
+          if (!state.batchDate) return showError('Please select a batch date.');
+          if (!hasItems()) return showError('Please select at least one item.');
+          if (needsPickup && !pickupTime.trim()) return showError('Please provide a pick-up time estimation.');
+
+          var items = menuItems().filter(function (m) { return (state.qty[m.id] || 0) > 0; }).map(function (m) {
+            return { menuItemId: m.id, qty: state.qty[m.id], topper: m.isWholeCake ? state.topper.trim() : '' };
+          });
+
+          var payload = {
+            customerName: customerName,
+            contact: contact,
+            batchDate: state.batchDate,
+            zoneId: effectiveZoneId() || '',
+            notes: $('notes').value,
+            greetingCard: $('greeting').value,
+            deliveryName: deliveryName,
+            deliveryPhone: deliveryPhone,
+            deliveryAddress: deliveryAddress,
+            pickupTime: needsPickup ? pickupTime : '',
+            items: items
+          };
+
+          var snapshot = {
+            customerName: customerName,
+            contact: contact,
+            notes: $('notes').value,
+            greetingCard: $('greeting').value,
+            deliveryName: deliveryName,
+            deliveryPhone: deliveryPhone,
+            deliveryAddress: deliveryAddress,
+            pickupTime: needsPickup ? pickupTime : '',
+            batchLabel: batchLabel() || state.batchDate,
+            zoneName: zone ? zone.name : 'N/A',
+            needsConfirmation: !!(zone && zone.needsConfirmation)
+          };
+
+          setSubmitting(true);
+          google.script.run
+            .withSuccessHandler(function (result) {
+              setSubmitting(false);
+              if (!result || !result.ok || !result.order) {
+                return showError((result && result.error) || 'Something went wrong. Please try again.');
+              }
+              showConfirmation(snapshot, result.order);
+            })
+            .withFailureHandler(function () {
+              setSubmitting(false);
+              showError('Could not reach the server. Please check your connection and try again.');
+            })
+            .submitOrder(payload);
+        }
+
+        function setSubmitting(on) {
+          state.submitting = on;
+          var btn = $('submitBtn');
+          btn.disabled = on || !DATA.dates.length;
+          btn.textContent = on ? 'Submitting…' : 'Place order';
+        }
+
+        /* ---------------- confirmation ---------------- */
+
+        function buildWhatsAppMessage(s, order) {
+          var lines = [
+            'Halo Crumbs Bakehouse! 👋',
+            '',
+            'Saya ingin konfirmasi pesanan & pembayaran berikut:',
+            '',
+            'Nama: ' + s.customerName,
+            'No. HP: ' + s.contact,
+            'Tanggal Batch: ' + s.batchLabel,
+            '',
+            'Pesanan:'
+          ];
+          order.items.forEach(function (i) {
+            lines.push('- ' + i.qty + 'x ' + i.name + ' = ' + formatIDR(i.price * i.qty) + (i.topper ? ' (Topper: "' + i.topper + '")' : ''));
+          });
+          lines.push(
+            '',
+            'Pengiriman (' + s.zoneName + '): ' + formatIDR(order.deliveryFee) + (s.needsConfirmation ? ' (harga dikonfirmasi terpisah)' : ''),
+            'Total: ' + formatIDR(order.grandTotal) + (s.needsConfirmation ? ' + ongkir (menyusul konfirmasi)' : ''),
+            '',
+            'Detail pengiriman:',
+            'Nama penerima: ' + s.deliveryName,
+            'No. HP penerima: ' + s.deliveryPhone,
+            'Alamat: ' + s.deliveryAddress
+          );
+          if (s.pickupTime) lines.push('Estimasi waktu pick-up: ' + s.pickupTime);
+          if (s.greetingCard) lines.push('', 'Kartu ucapan: "' + s.greetingCard + '"');
+          if (s.notes) lines.push('', 'Catatan: ' + s.notes);
+          lines.push(
+            '',
+            'Order ID: ' + order.id.slice(0, 8).toUpperCase(),
+            '',
+            s.needsConfirmation
+              ? 'Mohon dikonfirmasi ongkir dan total akhir pesanan saya. Terima kasih! 🙏'
+              : 'Saya sudah transfer sesuai jumlah di atas, bukti pembayaran terlampir. Mohon dikonfirmasi ya. Terima kasih! 🙏'
+          );
+          return lines.join('\n');
+        }
+
+        function showConfirmation(s, order) {
+          var message = buildWhatsAppMessage(s, order);
+          var waLink = 'https://wa.me/' + (order.whatsappNumber || DATA.whatsappNumber) + '?text=' + encodeURIComponent(message);
+          var lead = s.needsConfirmation
+            ? 'The delivery fee is not included in the total just yet.\n\nPlease send the confirmation message below to our WhatsApp and our team will confirm your final total.'
+            : 'Please pay the exact amount by scanning the QRIS code below, then send us your payment proof along with the confirmation message via WhatsApp.';
+
+          var payment = '';
+          if (!s.needsConfirmation) {
+            payment = '<div><div class="amount"><p class="label">Amount to pay</p><div class="value-row"><p class="value">' + esc(formatIDR(order.grandTotal)) +
+              '</p><button type="button" id="copyAmount">Copy</button></div></div>';
+            if (order.qrCodeUrl) {
+              payment += '<div class="qr-box" id="qrBox"><p>Scan to pay via QRIS</p><img id="qrImg" src="' + esc(order.qrCodeUrl) + '" alt="QRIS payment code">' +
+                '<button type="button" class="btn-outline" id="downloadQr">Download QR code</button>' +
+                '<span class="hint">If nothing downloads, press and hold the QR code to save it.</span></div>';
+            }
+            payment += '</div>';
+          }
+
+          var card = $('confirmCard');
+          card.innerHTML =
+            '<div><h2>We\'ve received your order! 🤍</h2><p class="lead">' + esc(lead) + '</p></div>' + payment +
+            '<div><p class="wa-title">Last step: send this message on WhatsApp</p>' +
+            '<p class="wa-sub">Your order isn\'t confirmed until we receive this on WhatsApp.</p>' +
+            '<textarea class="field wa-text" readonly rows="10">' + esc(message) + '</textarea>' +
+            '<div style="margin-top:12px"><a class="btn green" href="' + esc(waLink) + '" target="_blank" rel="noopener noreferrer">Send via WhatsApp</a></div></div>' +
+            '<p class="after">' + (s.needsConfirmation
+              ? 'We\'ll start preparing your order as soon as we receive your payment confirmation.'
+              : 'We\'ll start baking your order as soon as your payment is confirmed.') + '</p>' +
+            '<button type="button" class="again" id="again">Place another order</button>';
+
+          $('orderForm').hidden = true;
+          card.hidden = false;
+          window.scrollTo(0, 0);
+
+          var qrImg = $('qrImg');
+          if (qrImg) qrImg.addEventListener('error', function () { $('qrBox').hidden = true; });
+          var copyBtn = $('copyAmount');
+          if (copyBtn) copyBtn.addEventListener('click', function () { copyText(String(order.grandTotal), copyBtn); });
+          var dl = $('downloadQr');
+          if (dl) dl.addEventListener('click', function () { downloadQr(order.qrCodeUrl); });
+          $('again').addEventListener('click', resetForm);
+        }
+
+        function downloadQr(url) {
+          fetch(url)
+            .then(function (r) { return r.blob(); })
+            .then(function (blob) {
+              var a = document.createElement('a');
+              a.href = URL.createObjectURL(blob);
+              a.download = 'crumbs-bakehouse-qris.png';
+              document.body.appendChild(a);
+              a.click();
+              document.body.removeChild(a);
+            })
+            .catch(function () { window.open(url, '_blank'); });
+        }
+
+        function resetForm() {
+          state.qty = {};
+          state.topper = '';
+          ['customerName', 'contact', 'greeting', 'notes', 'deliveryName', 'deliveryPhone', 'deliveryAddress', 'pickupTime'].forEach(function (id) { $(id).value = ''; });
+          syncRecipient();
+          showError('');
+          renderAll();
+          $('confirmCard').hidden = true;
+          $('orderForm').hidden = false;
+          window.scrollTo(0, 0);
+        }
+
+        /* ---------------- start ---------------- */
+
+        renderAll();
+        renderDate();
+        setSubmitting(false);
+      })();
+    </script>
+  </body>
+</html>

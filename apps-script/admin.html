@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <base target="_top">
+    <meta charset="utf-8">
+    <?!= include('style') ?>
+    <style>
+      .ad { max-width: 1180px; margin: 0 auto; padding: 16px; font-family: 'DM Sans', system-ui, sans-serif; color: #1c1917; }
+      .ad h1 { font-family: 'League Spartan', sans-serif; color: var(--olive); margin: 0; font-size: 26px; }
+      .ad-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+      .ad-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+      .ad-card { background: #fff; border: 1px solid #e7e5e4; border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+      .ad-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: #78716c; margin: 0 0 6px; }
+      .ad-btn { border: 1px solid #d6d3d1; background: #fff; color: #44403c; border-radius: 8px; padding: 6px 12px; font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+      .ad-btn:hover { background: #f5f5f4; }
+      .ad-btn.primary { background: var(--olive); border-color: var(--olive); color: #fff; }
+      .ad-btn.primary:hover { background: var(--olive-dark); }
+      .ad-btn:disabled { opacity: .5; cursor: default; }
+      .ad-in, .ad-sel, .ad-ta { border: 1px solid #d6d3d1; border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 13px; background: #fff; color: #1c1917; }
+      .ad-ta { width: 100%; box-sizing: border-box; resize: vertical; }
+      .ad-login { max-width: 340px; margin: 18vh auto 0; text-align: center; }
+      .ad-login .ad-in { width: 100%; box-sizing: border-box; padding: 10px; margin: 12px 0 8px; }
+      .ad-err { color: #b91c1c; font-size: 13px; min-height: 18px; margin: 4px 0; }
+      .ad-toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: #1c1917; color: #fff; padding: 8px 14px; border-radius: 8px; font-size: 13px; z-index: 50; }
+      .ad-sum { display: flex; flex-wrap: wrap; gap: 4px 22px; font-size: 14px; }
+      .ad-tablewrap { overflow-x: auto; background: #fff; border: 1px solid #e7e5e4; border-radius: 12px; }
+      table.ad-t { width: 100%; border-collapse: collapse; font-size: 13px; }
+      .ad-t th { text-align: left; background: #fafaf9; border-bottom: 1px solid #e7e5e4; padding: 10px 12px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: #78716c; white-space: nowrap; }
+      .ad-t td { padding: 10px 12px; vertical-align: top; border-bottom: 1px solid #f5f5f4; }
+      .ad-t .muted { color: #78716c; }
+      .ad-t .strong { font-weight: 600; }
+      .ad-icons { display: flex; gap: 10px; white-space: nowrap; }
+      .ad-icon { border: 0; background: none; padding: 0; color: #78716c; cursor: pointer; }
+      .ad-icon:hover { color: #1c1917; }
+      .ad-icon.del { color: #dc2626; }
+      .ad-icon.ok { color: #16a34a; }
+      .ad-icon svg { width: 18px; height: 18px; }
+      .ad-edit-line { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+      .ad-edit-line .ad-in { width: 58px; }
+      .ad-empty { padding: 22px; color: #78716c; background: #fff; border: 1px solid #e7e5e4; border-radius: 12px; }
+      .ad-paid { background: #dcfce7; color: #166534; border-radius: 999px; padding: 1px 8px; font-size: 11px; font-weight: 600; }
+      #labels { display: none; }
+      .lb { border: 1px solid #000; padding: 8px; font-size: 11px; line-height: 1.25; min-height: 56mm; box-sizing: border-box; break-inside: avoid; color: #000; }
+      .lb .k { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: #57534e; margin: 0; }
+      .lb .name { font-size: 14px; font-weight: 700; margin: 0; }
+      .lb p { margin: 0; white-space: pre-wrap; }
+      .lb .sep { border-top: 1px solid #d6d3d1; margin-top: 6px; padding-top: 6px; }
+      @media print {
+        @page { size: A4; margin: 8mm; }
+        body { background: #fff; }
+        body.printing-labels #app, body.printing-labels .ad-toast { display: none !important; }
+        body.printing-labels #labels { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+        body.printing-labels .lb-page-break { grid-column: 1 / -1; break-after: page; height: 0; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app" class="ad"></div>
+    <div id="labels"></div>
+    <div id="toast" class="ad-toast" hidden></div>
+
+    <script>
+      (function () {
+        var TOKEN_KEY = 'crumbs_admin_token';
+        var state = { token: '', orders: [], menu: [], today: '', filter: 'all', editing: null, busy: false };
+        var app = document.getElementById('app');
+
+        function esc(value) {
+          return String(value === null || value === undefined ? '' : value)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+        function idr(amount) {
+          var n = Math.round(Number(amount) || 0);
+          return (n < 0 ? '-' : '') + 'Rp ' + String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+        }
+        function toast(text) {
+          var el = document.getElementById('toast');
+          el.textContent = text;
+          el.hidden = false;
+          clearTimeout(toast.t);
+          toast.t = setTimeout(function () { el.hidden = true; }, 2200);
+        }
+        function run(name, args, done) {
+          var runner = google.script.run
+            .withSuccessHandler(function (res) {
+              if (res && res.auth) { logoutLocal('Your session expired. Please log in again.'); return; }
+              done(res || { ok: false, error: 'No response.' });
+            })
+            .withFailureHandler(function () { done({ ok: false, error: 'Could not reach the server. Please try again.' }); });
+          runner[name].apply(runner, args);
+        }
+        function sessionGet() { try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } }
+        function sessionSet(v) { try { if (v) sessionStorage.setItem(TOKEN_KEY, v); else sessionStorage.removeItem(TOKEN_KEY); } catch (e) {} }
+
+        /* ---------------- login ---------------- */
+        function renderLogin(message) {
+          app.innerHTML =
+            '<div class="ad-login"><h1>Crumbs Admin</h1>' +
+            '<form id="loginForm"><input id="pw" class="ad-in" type="password" placeholder="Password" autocomplete="current-password">' +
+            '<div id="loginErr" class="ad-err">' + esc(message || '') + '</div>' +
+            '<button class="ad-btn primary" style="width:100%;padding:10px" type="submit">Log in</button></form></div>';
+          var form = document.getElementById('loginForm');
+          form.addEventListener('submit', function (e) {
+            e.preventDefault();
+            var pw = document.getElementById('pw').value;
+            if (!pw) return;
+            var btn = form.querySelector('button');
+            btn.disabled = true;
+            run('adminLogin', [pw], function (res) {
+              if (!res.ok) {
+                btn.disabled = false;
+                document.getElementById('loginErr').textContent = res.error || 'Could not log in.';
+                return;
+              }
+              state.token = res.token;
+              sessionSet(res.token);
+              load();
+            });
+          });
+          document.getElementById('pw').focus();
+        }
+        function logoutLocal(message) {
+          state.token = '';
+          sessionSet('');
+          state.orders = [];
+          renderLogin(message);
+        }
+
+        /* ---------------- data ---------------- */
+        function load(keepFilter) {
+          app.innerHTML = '<div class="ad-empty">Loading orders...</div>';
+          run('adminGetData', [state.token], function (res) {
+            if (!res.ok) { logoutLocal(res.error); return; }
+            state.orders = res.orders;
+            state.menu = res.menu;
+            state.today = res.today;
+            state.editing = null;
+            if (!keepFilter) {
+              var upcoming = dates().filter(function (d) { return d >= state.today; })[0];
+              state.filter = upcoming || 'all';
+            } else if (state.filter !== 'all' && dates().indexOf(state.filter) === -1) {
+              state.filter = 'all';
+            }
+            render();
+          });
+        }
+        function dates() {
+          var seen = {};
+          state.orders.forEach(function (o) { seen[o.batchDate] = true; });
+          return Object.keys(seen).sort();
+        }
+        function visible() {
+          return state.orders
+            .filter(function (o) { return state.filter === 'all' || o.batchDate === state.filter; })
+            .sort(function (a, b) { return a.batchDate === b.batchDate ? (a.createdAt < b.createdAt ? -1 : 1) : (a.batchDate < b.batchDate ? -1 : 1); });
+        }
+        function byId(id) {
+          for (var i = 0; i < state.orders.length; i++) if (state.orders[i].id === id) return state.orders[i];
+          return null;
+        }
+        function lineText(i) { return i.qty + 'x ' + i.name + (i.topper ? ' (Topper: "' + i.topper + '")' : ''); }
+        function orderItemsText(o) { return o.items ? o.items.map(lineText).join('; ') : o.itemsText; }
+
+        /* ---------------- icons ---------------- */
+        var ICON = {
+          edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>',
+          invoice: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2h6a2 2 0 0 1 2 2v18l-3-2-2 2-2-2-2 2-2-2-2 2V4a2 2 0 0 1 2-2Z"/><path d="M9 8h6"/><path d="M9 12h6"/><path d="M9 16h4"/></svg>',
+          del: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>'
+        };
+
+        /* ---------------- main view ---------------- */
+        function render() {
+          var list = visible();
+          var all = dates();
+          var options = '<option value="all">All dates</option>' + all.map(function (d) {
+            var o = state.orders.filter(function (x) { return x.batchDate === d; })[0];
+            return '<option value="' + esc(d) + '"' + (state.filter === d ? ' selected' : '') + '>' + esc(o ? o.batchLabel : d) + '</option>';
+          }).join('');
+          if (state.filter === 'all') options = options.replace('value="all"', 'value="all" selected');
+
+          var totals = {};
+          list.forEach(function (o) {
+            (o.items || []).forEach(function (i) { totals[i.name] = (totals[i.name] || 0) + i.qty; });
+          });
+          var summary = Object.keys(totals).sort().map(function (name) {
+            return '<div><b>' + totals[name] + 'x</b> ' + esc(name) + '</div>';
+          }).join('') || '<div class="muted">No items.</div>';
+          var revenue = list.reduce(function (s, o) { return s + o.grandTotal; }, 0);
+          var unpaid = list.filter(function (o) { return !o.paid; }).length;
+
+          var html =
+            '<div class="ad-top"><h1>Orders</h1><div class="ad-row">' +
+            '<select id="dateSel" class="ad-sel">' + options + '</select>' +
+            '<button class="ad-btn" id="refreshBtn">Refresh</button>' +
+            '<button class="ad-btn" id="logoutBtn">Log out</button></div></div>' +
+            '<div class="ad-card"><p class="ad-label">Order summary (' + list.length + ' order' + (list.length === 1 ? '' : 's') +
+            ' &middot; ' + esc(idr(revenue)) + ' &middot; ' + unpaid + ' unpaid)</p><div class="ad-sum">' + summary + '</div></div>' +
+            '<div class="ad-row" style="justify-content:flex-end;margin-bottom:10px">' +
+            '<button class="ad-btn" id="labelsBtn"' + (list.length ? '' : ' disabled') + '>Print delivery labels</button>' +
+            '<button class="ad-btn" id="csvBtn"' + (list.length ? '' : ' disabled') + '>Export to Excel (CSV)</button></div>';
+
+          if (!list.length) {
+            html += '<div class="ad-empty">No orders for this date yet.</div>';
+          } else {
+            html += '<div class="ad-tablewrap"><table class="ad-t"><thead><tr>' +
+              '<th>Customer</th><th>Delivery date</th><th>Deliver to</th><th>Items</th><th>Total</th><th>Paid</th><th>Status</th><th>Card / notes</th><th></th>' +
+              '</tr></thead><tbody>' + list.map(rowHtml).join('') + '</tbody></table></div>';
+          }
+          app.innerHTML = html;
+          bind();
+        }
+
+        function rowHtml(o) {
+          var editing = state.editing && state.editing.id === o.id;
+          var e = editing ? state.editing : null;
+          var deliver, items, notes, actions;
+
+          if (editing) {
+            deliver =
+              '<div style="display:grid;gap:4px;min-width:170px">' +
+              '<input class="ad-in" data-f="deliveryName" value="' + esc(e.deliveryName) + '" placeholder="Recipient name">' +
+              '<input class="ad-in" data-f="deliveryPhone" value="' + esc(e.deliveryPhone) + '" placeholder="Recipient phone">' +
+              '<textarea class="ad-ta" data-f="deliveryAddress" rows="2" placeholder="Delivery address">' + esc(e.deliveryAddress) + '</textarea></div>';
+            if (e.items) {
+              items = e.items.map(function (it, idx) {
+                return '<div class="ad-edit-line"><input class="ad-in" type="number" min="0" data-qty="' + idx + '" value="' + esc(it.qty) + '"><span>x ' + esc(it.name) + '</span>' +
+                  '<button class="ad-icon del" data-rm="' + idx + '" title="Remove item">&#10005;</button></div>';
+              }).join('') +
+                '<div class="ad-row" style="margin-top:6px"><select class="ad-sel" id="addSel">' +
+                state.menu.map(function (m) { return '<option value="' + esc(m.id) + '">' + esc(m.name) + '</option>'; }).join('') +
+                '</select><button class="ad-btn" data-add="1">+ Add item</button></div>';
+            } else {
+              items = esc(o.itemsText) + '<p class="muted">Added by hand: items can only be edited in the sheet.</p>';
+            }
+            notes = '<textarea class="ad-ta" data-f="notes" rows="2" placeholder="Notes">' + esc(e.notes) + '</textarea>';
+            actions = '<button class="ad-btn primary" data-save="' + esc(o.id) + '">Save</button> <button class="ad-btn" data-cancel="1">Cancel</button>';
+          } else {
+            deliver = '<div class="strong">' + esc(o.deliveryName || '-') + '</div><div class="muted">' + esc(o.deliveryPhone) + '</div><div class="muted">' + esc(o.deliveryAddress) + '</div>' +
+              (o.deliveryOption ? '<div class="muted">' + esc(o.deliveryOption) + '</div>' : '') +
+              (o.pickupTime ? '<div class="muted">Pick-up: ' + esc(o.pickupTime) + '</div>' : '');
+            items = (o.items || [{ qty: '', name: o.itemsText }]).map(function (i) {
+              return '<div>' + (i.qty !== '' ? esc(i.qty) + 'x ' : '') + esc(i.name) + (i.topper ? ' <b>&mdash; Topper: &quot;' + esc(i.topper) + '&quot;</b>' : '') + '</div>';
+            }).join('');
+            notes = (o.greetingCard ? '<div style="color:#1c1917">Card: &quot;' + esc(o.greetingCard) + '&quot;</div>' : '') +
+              (o.notes ? '<div class="muted">' + esc(o.notes) + '</div>' : '') +
+              (!o.greetingCard && !o.notes ? '<span class="muted">-</span>' : '');
+            actions = '<div class="ad-icons">' +
+              '<button class="ad-icon" data-edit="' + esc(o.id) + '" title="Edit order">' + ICON.edit + '</button>' +
+              '<button class="ad-icon" data-invoice="' + esc(o.id) + '" title="Copy invoice">' + ICON.invoice + '</button>' +
+              '<button class="ad-icon del" data-del="' + esc(o.id) + '" title="Delete">' + ICON.del + '</button></div>';
+          }
+
+          return '<tr>' +
+            '<td><div class="strong">' + esc(o.customerName) + '</div><div class="muted">' + esc(o.contact) + '</div></td>' +
+            '<td><input class="ad-in" type="date" data-date="' + esc(o.id) + '" value="' + esc(o.batchDate) + '"></td>' +
+            '<td>' + deliver + '</td>' +
+            '<td>' + items + '</td>' +
+            '<td><div class="strong">' + esc(idr(o.grandTotal)) + '</div><div class="muted">incl. ' + esc(idr(o.deliveryFee)) + ' delivery</div></td>' +
+            '<td><input type="checkbox" data-paid="' + esc(o.id) + '"' + (o.paid ? ' checked' : '') + ' style="width:18px;height:18px;accent-color:#7c8447"></td>' +
+            '<td><select class="ad-sel" data-status="' + esc(o.id) + '"><option' + (o.status === 'Pending' ? ' selected' : '') + '>Pending</option><option' + (o.status === 'Done' ? ' selected' : '') + '>Done</option></select></td>' +
+            '<td>' + notes + '</td>' +
+            '<td>' + actions + '</td></tr>';
+        }
+
+        /* ---------------- actions ---------------- */
+        function patchLocal(id, changes) {
+          var o = byId(id);
+          if (o) Object.keys(changes).forEach(function (k) { o[k] = changes[k]; });
+        }
+        function saveField(id, field, value, localKey, localValue, label) {
+          run('adminSetField', [state.token, id, field, value], function (res) {
+            if (res.ok) { patchLocal(id, (function () { var c = {}; c[localKey] = localValue; return c; })()); toast(label || 'Saved'); }
+            else { toast(res.error || 'Could not save.'); }
+            render();
+          });
+        }
+        function invoiceText(o) {
+          var lines = ['Invoice — ' + o.customerName, ''];
+          (o.items || []).forEach(function (i) {
+            lines.push(i.qty + 'x ' + i.name + (i.topper ? ' (' + i.topper + ')' : '') + ' = ' + idr(i.price * i.qty));
+          });
+          if (!o.items) lines.push(o.itemsText);
+          lines.push('Delivery = ' + idr(o.deliveryFee), '', 'Total = ' + idr(o.grandTotal));
+          return lines.join('\n');
+        }
+        function copyText(text, okMessage) {
+          function fallback() {
+            var ta = document.createElement('textarea');
+            ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+            document.body.appendChild(ta); ta.select();
+            var ok = false;
+            try { ok = document.execCommand('copy'); } catch (e) {}
+            document.body.removeChild(ta);
+            toast(ok ? okMessage : 'Copy failed. Select the text and copy it manually.');
+          }
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(function () { toast(okMessage); }, fallback);
+          } else { fallback(); }
+        }
+        function csvCell(v) {
+          var s = String(v === null || v === undefined ? '' : v);
+          if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; // keep Excel from running text as a formula
+          return '"' + s.replace(/"/g, '""') + '"';
+        }
+        function exportCsv(list) {
+          var head = ['Customer name', 'Contact', 'Batch date', 'Delivery name', 'Delivery phone', 'Delivery address',
+            'Pick up time estimation', 'Items', 'Items total', 'Delivery fee', 'Grand total', 'Paid', 'Status', 'Greeting card', 'Notes'];
+          var rows = list.map(function (o) {
+            return [o.customerName, o.contact, o.batchDate, o.deliveryName, o.deliveryPhone, o.deliveryAddress, o.pickupTime,
+              orderItemsText(o), o.itemsTotal, o.deliveryFee, o.grandTotal, o.paid ? 'Yes' : 'No', o.status, o.greetingCard, o.notes];
+          });
+          var csv = '﻿' + [head].concat(rows).map(function (r) { return r.map(csvCell).join(','); }).join('\r\n');
+          try {
+            var blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+            var a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = 'crumbs-orders-' + (state.filter === 'all' ? 'all' : state.filter) + '.csv';
+            document.body.appendChild(a); a.click(); document.body.removeChild(a);
+            toast('CSV downloaded');
+          } catch (e) {
+            copyText(csv, 'Download blocked, so the CSV was copied. Paste it into a sheet.');
+          }
+        }
+        function printLabels(list) {
+          var html = '';
+          list.forEach(function (o, idx) {
+            var toppers = (o.items || []).filter(function (i) { return i.topper; });
+            var tags = [];
+            if (o.greetingCard) tags.push('Greeting Card');
+            if (toppers.length) tags.push('Cake Topper');
+            html += '<div class="lb"><p class="k">Recipient</p><p class="name">' + esc(o.deliveryName) + '</p><p>' + esc(o.deliveryPhone) + '</p>' +
+              '<p style="margin-top:4px">' + esc(o.deliveryAddress) + '</p>' +
+              (o.pickupTime ? '<p style="margin-top:4px">Pick-up: ' + esc(o.pickupTime) + '</p>' : '') +
+              (tags.length ? '<p class="k" style="margin-top:6px">' + esc(tags.join('   ')) + '</p>' : '') +
+              (o.greetingCard ? '<p style="margin-top:4px">&quot;' + esc(o.greetingCard) + '&quot;</p>' : '') +
+              '<div class="sep"><p class="k">Order</p>' +
+              (o.items || [{ qty: '', name: o.itemsText }]).map(function (i) {
+                return '<p>' + (i.qty !== '' ? esc(i.qty) + 'x ' : '') + esc(i.name) + (i.topper ? ' — Topper: &quot;' + esc(i.topper) + '&quot;' : '') + '</p>';
+              }).join('') + '</div></div>';
+            if ((idx + 1) % 10 === 0 && idx + 1 < list.length) html += '<div class="lb-page-break"></div>';
+          });
+          document.getElementById('labels').innerHTML = html;
+          document.body.classList.add('printing-labels');
+          var cleanup = function () { document.body.classList.remove('printing-labels'); window.removeEventListener('afterprint', cleanup); };
+          window.addEventListener('afterprint', cleanup);
+          setTimeout(function () { window.print(); }, 50);
+        }
+
+        function startEdit(o) {
+          state.editing = {
+            id: o.id,
+            deliveryName: o.deliveryName, deliveryPhone: o.deliveryPhone, deliveryAddress: o.deliveryAddress,
+            notes: o.notes,
+            items: o.items ? o.items.map(function (i) { return { menu_item_id: i.menu_item_id, name: i.name, qty: i.qty }; }) : null
+          };
+          render();
+        }
+        function syncEditFields() {
+          if (!state.editing) return;
+          app.querySelectorAll('[data-f]').forEach(function (el) { state.editing[el.getAttribute('data-f')] = el.value; });
+          app.querySelectorAll('[data-qty]').forEach(function (el) {
+            var line = state.editing.items && state.editing.items[Number(el.getAttribute('data-qty'))];
+            if (line) line.qty = Number(el.value);
+          });
+        }
+
+        function bind() {
+          document.getElementById('dateSel').addEventListener('change', function (e) { state.filter = e.target.value; state.editing = null; render(); });
+          document.getElementById('refreshBtn').addEventListener('click', function () { load(true); });
+          document.getElementById('logoutBtn').addEventListener('click', function () {
+            run('adminLogout', [state.token], function () {});
+            logoutLocal('');
+          });
+          var lb = document.getElementById('labelsBtn');
+          if (lb) lb.addEventListener('click', function () { printLabels(visible()); });
+          var cb = document.getElementById('csvBtn');
+          if (cb) cb.addEventListener('click', function () { exportCsv(visible()); });
+
+          app.querySelectorAll('[data-paid]').forEach(function (el) {
+            el.addEventListener('change', function () {
+              var id = el.getAttribute('data-paid');
+              saveField(id, 'paid', el.checked, 'paid', el.checked, el.checked ? 'Marked paid' : 'Marked unpaid');
+            });
+          });
+          app.querySelectorAll('[data-status]').forEach(function (el) {
+            el.addEventListener('change', function () {
+              saveField(el.getAttribute('data-status'), 'status', el.value, 'status', el.value, 'Status: ' + el.value);
+            });
+          });
+          app.querySelectorAll('[data-date]').forEach(function (el) {
+            el.addEventListener('change', function () {
+              if (!el.value) return;
+              var id = el.getAttribute('data-date');
+              var label = el.value;
+              saveField(id, 'batch_date', el.value, 'batchDate', el.value, 'Moved to ' + label);
+              patchLocal(id, { batchLabel: el.value });
+            });
+          });
+          app.querySelectorAll('[data-edit]').forEach(function (el) {
+            el.addEventListener('click', function () { var o = byId(el.getAttribute('data-edit')); if (o) startEdit(o); });
+          });
+          app.querySelectorAll('[data-invoice]').forEach(function (el) {
+            el.addEventListener('click', function () { var o = byId(el.getAttribute('data-invoice')); if (o) copyText(invoiceText(o), 'Invoice copied'); });
+          });
+          app.querySelectorAll('[data-del]').forEach(function (el) {
+            el.addEventListener('click', function () {
+              var o = byId(el.getAttribute('data-del'));
+              if (!o || !window.confirm('Delete ' + o.customerName + "'s order? This can't be undone.")) return;
+              run('adminDeleteOrder', [state.token, o.id], function (res) {
+                if (res.ok) { state.orders = state.orders.filter(function (x) { return x.id !== o.id; }); toast('Order deleted'); }
+                else toast(res.error || 'Could not delete.');
+                render();
+              });
+            });
+          });
+          app.querySelectorAll('[data-cancel]').forEach(function (el) {
+            el.addEventListener('click', function () { state.editing = null; render(); });
+          });
+          app.querySelectorAll('[data-rm]').forEach(function (el) {
+            el.addEventListener('click', function () { syncEditFields(); state.editing.items.splice(Number(el.getAttribute('data-rm')), 1); render(); });
+          });
+          app.querySelectorAll('[data-add]').forEach(function (el) {
+            el.addEventListener('click', function () {
+              syncEditFields();
+              var id = document.getElementById('addSel').value;
+              var m = state.menu.filter(function (x) { return x.id === id; })[0];
+              if (!m) return;
+              var existing = state.editing.items.filter(function (x) { return x.menu_item_id === id; })[0];
+              if (existing) existing.qty = Number(existing.qty) + 1;
+              else state.editing.items.push({ menu_item_id: m.id, name: m.name, qty: 1 });
+              render();
+            });
+          });
+          app.querySelectorAll('[data-save]').forEach(function (el) {
+            el.addEventListener('click', function () {
+              syncEditFields();
+              var e = state.editing;
+              var patch = { notes: e.notes, deliveryName: e.deliveryName, deliveryPhone: e.deliveryPhone, deliveryAddress: e.deliveryAddress };
+              if (e.items) patch.items = e.items.map(function (i) { return { menu_item_id: i.menu_item_id, qty: i.qty }; });
+              el.disabled = true;
+              run('adminUpdateOrder', [state.token, e.id, patch], function (res) {
+                if (!res.ok) { toast(res.error || 'Could not save.'); el.disabled = false; return; }
+                toast('Saved');
+                load(true);
+              });
+            });
+          });
+        }
+
+        /* ---------------- start ---------------- */
+        state.token = sessionGet();
+        if (state.token) load(); else renderLogin('');
+      })();
+    </script>
+  </body>
+</html>
