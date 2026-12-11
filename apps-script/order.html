@@ -7,6 +7,7 @@
   </head>
   <body>
     <div class="page">
+      <a class="back-top" href="<?= baseUrl ?>" aria-label="Home"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h5v-6h4v6h5V9.5"/></svg></a>
       <header class="header">
         <img class="hero" src="<?!= headerImage ?>" alt="Crumbs Bakehouse">
         <h1 class="brand">Crumbs Bakehouse Pre-Order</h1>
@@ -17,8 +18,9 @@
       </header>
 
       <form id="orderForm" class="card" novalidate>
+        <ol class="steps"><li class="on"><span>1</span>Order details</li><li><span>2</span>Payment</li><li><span>3</span>Send order</li></ol>
         <section>
-          <h2 class="section-title">1. Your details</h2>
+          <h2 class="section-title step">Your details</h2>
           <div class="stack">
             <input id="customerName" class="field" type="text" placeholder="Full name" autocomplete="name">
             <input id="contact" class="field" type="text" placeholder="WhatsApp number" autocomplete="tel">
@@ -26,23 +28,28 @@
         </section>
 
         <section>
-          <h2 class="section-title">2. Order</h2>
+          <h2 class="section-title step">Order</h2>
           <div id="items"></div>
         </section>
 
+        <section id="topperSection" hidden>
+          <h2 class="section-title step">Cake topper</h2>
+          <input id="topper" class="field" type="text" placeholder="e.g. Happy Birthday (optional)">
+        </section>
+
         <section>
-          <h2 class="section-title">3. Greeting card</h2>
+          <h2 class="section-title step">Greeting card</h2>
           <textarea id="greeting" class="field" rows="2" placeholder="Write a short message for the greeting card (optional)"></textarea>
         </section>
 
         <section>
-          <h2 class="section-title" style="margin-bottom: 4px">4. Delivery date</h2>
+          <h2 class="section-title step" style="margin-bottom: 4px">Delivery date</h2>
           <p class="section-hint" style="margin-top: 0">Choose the available delivery date for your order</p>
           <div id="dateArea"></div>
         </section>
 
         <section>
-          <h2 class="section-title">5. Delivery details</h2>
+          <h2 class="section-title step">Delivery details</h2>
           <div class="stack">
             <label class="checkbox-row">
               <input id="sameRecipient" type="checkbox">
@@ -55,7 +62,7 @@
         </section>
 
         <section>
-          <h2 class="section-title">6. Delivery services</h2>
+          <h2 class="section-title step">Delivery services</h2>
           <p id="wholeCakeNotice" class="notice" hidden>
             Whole cakes need careful handling in transit, so only Instant Car, Self Order, or Self Pick Up are
             available below.
@@ -70,22 +77,27 @@
         </section>
 
         <section>
-          <h2 class="section-title">7. Notes</h2>
+          <h2 class="section-title step">Notes</h2>
           <textarea id="notes" class="field" rows="2" placeholder="Order notes (optional)"></textarea>
         </section>
 
-        <section id="summary" class="summary" hidden></section>
-
-        <section class="totals">
+        <section class="summary">
+          <h2 class="section-title" style="margin-bottom:8px">Order summary</h2>
+          <div id="summary" hidden></div>
+          <div class="totals">
           <div class="row"><span class="muted">Items</span><span id="tItems"></span></div>
           <div class="row"><span class="muted">Delivery</span><span id="tDelivery"></span></div>
           <div class="row grand"><span>Total</span><span id="tTotal"></span></div>
           <p id="tbcNote" class="tbc" hidden>TBC = delivery fee to be confirmed separately via WhatsApp.</p>
+          </div>
         </section>
 
         <p id="error" class="error" hidden></p>
 
-        <button id="submitBtn" type="submit" class="btn">Place order</button>
+        <div class="nav-row">
+          <a class="btn-back" href="<?= baseUrl ?>" onclick="if (history.length > 1) { history.back(); return false; }">&larr; Back</a>
+          <button id="submitBtn" type="submit" class="btn">Next &rarr;</button>
+        </div>
       </form>
 
       <div id="confirmCard" class="card confirm" hidden></div>
@@ -107,7 +119,8 @@
           calOpen: false,
           viewYear: 0,
           viewMonth: 0,
-          submitting: false
+          submitting: false,
+          placed: null // { key, snapshot, order } of the order already saved
         };
 
         function $(id) { return document.getElementById(id); }
@@ -193,19 +206,17 @@
             var price = m.originalPrice
               ? '<span class="was">' + esc(formatIDR(m.originalPrice)) + '</span><span class="sale">' + esc(formatIDR(m.price)) + '</span>'
               : '<span>' + esc(formatIDR(m.price)) + '</span>';
-            var topper = m.isWholeCake && qty > 0
-              ? '<input class="field small-field topper" type="text" placeholder="Cake topper text (optional)">'
-              : '';
-            return '<div class="item">' +
-              '<div class="item-row"><div><p class="item-name">' + esc(m.name) + '</p><p class="item-price">' + price + '</p></div>' +
+            return '<div class="item' + (qty > 0 ? ' selected' : '') + '">' +
+              '<div class="item-row"><div class="item-info">' +
+              (m.imageUrl ? '<img class="item-photo" src="' + esc(m.imageUrl) + '" alt="" loading="lazy">' : '<span class="item-photo"></span>') +
+              '<div><p class="item-name">' + esc(m.name) + '</p><p class="item-price">' + price + '</p></div></div>' +
               '<div class="qty"><button type="button" data-id="' + esc(m.id) + '" data-d="-1" aria-label="Remove one">−</button>' +
-              '<span>' + qty + '</span>' +
+              '<span class="qty-count' + (qty > 0 ? ' on' : '') + '">' + qty + '</span>' +
               '<button type="button" data-id="' + esc(m.id) + '" data-d="1" aria-label="Add one">+</button></div></div>' +
-              topper + '</div>';
+              '</div>';
           }).join('');
           var box = $('items');
           box.innerHTML = html;
-          Array.prototype.forEach.call(box.querySelectorAll('.topper'), function (input) { input.value = state.topper; });
         }
 
         function renderZones() {
@@ -270,8 +281,8 @@
               var topper = m.isWholeCake && state.topper.trim() ? ' <span class="muted">(Topper: &quot;' + esc(state.topper.trim()) + '&quot;)</span>' : '';
               return '<div class="row"><span>' + qty + 'x ' + esc(m.name) + topper + '</span><span>' + esc(formatIDR(m.price * qty)) + '</span></div>';
             }).join('');
-            summary.innerHTML = '<h2 class="section-title" style="margin-bottom:8px">Order summary</h2>' + lines +
-              '<div class="meta"><p>Batch date: ' + esc(batchLabel() || '—') + '</p><p>Delivery: ' + esc(zone ? zone.displayName : '—') + '</p></div>';
+            summary.innerHTML =
+              '<div class="meta"><p>Batch date: ' + esc(batchLabel() || '—') + '</p><p>Delivery: ' + esc(zone ? zone.displayName : '—') + '</p></div>' + lines;
             summary.hidden = false;
           } else {
             summary.hidden = true;
@@ -285,6 +296,7 @@
 
         function renderAll() {
           renderItems();
+          $('topperSection').hidden = !menuItems().some(function (m) { return m.isWholeCake && state.qty[m.id] > 0; });
           renderZones();
           renderSummaryAndTotals();
         }
@@ -316,12 +328,8 @@
           renderAll();
         });
 
-        $('items').addEventListener('input', function (e) {
-          if (!e.target.classList || !e.target.classList.contains('topper')) return;
+        $('topper').addEventListener('input', function (e) {
           state.topper = e.target.value;
-          Array.prototype.forEach.call($('items').querySelectorAll('.topper'), function (el) {
-            if (el !== e.target) el.value = state.topper;
-          });
           renderSummaryAndTotals();
         });
 
@@ -421,6 +429,15 @@
             needsConfirmation: !!(zone && zone.needsConfirmation)
           };
 
+          var key = JSON.stringify(payload);
+          if (state.placed && state.placed.key === key) {
+            return showConfirmation(state.placed.snapshot, state.placed.order);
+          }
+          if (state.placed) {
+            payload.replaceId = state.placed.order.id;
+            payload.replaceToken = state.placed.order.editToken;
+          }
+
           setSubmitting(true);
           google.script.run
             .withSuccessHandler(function (result) {
@@ -428,6 +445,7 @@
               if (!result || !result.ok || !result.order) {
                 return showError((result && result.error) || 'Something went wrong. Please try again.');
               }
+              state.placed = { key: key, snapshot: snapshot, order: result.order };
               showConfirmation(snapshot, result.order);
             })
             .withFailureHandler(function () {
@@ -441,7 +459,7 @@
           state.submitting = on;
           var btn = $('submitBtn');
           btn.disabled = on || !DATA.dates.length;
-          btn.textContent = on ? 'Submitting…' : 'Place order';
+          btn.innerHTML = on ? 'Saving…' : 'Next &rarr;';
         }
 
         /* ---------------- confirmation ---------------- */
@@ -485,12 +503,18 @@
           return lines.join('\n');
         }
 
+        function stepsBar(n) {
+          return '<ol class="steps">' + ['Order details', 'Payment', 'Send order'].map(function (t, k) {
+            return '<li class="' + (k + 1 === n ? 'on' : k + 1 < n ? 'done' : '') + '"><span>' + (k + 1) + '</span>' + t + '</li>';
+          }).join('') + '</ol>';
+        }
+
         function showConfirmation(s, order) {
           var message = buildWhatsAppMessage(s, order);
           var waLink = 'https://wa.me/' + (order.whatsappNumber || DATA.whatsappNumber) + '?text=' + encodeURIComponent(message);
           var lead = s.needsConfirmation
-            ? 'The delivery fee is not included in the total just yet.\n\nPlease send the confirmation message below to our WhatsApp and our team will confirm your final total.'
-            : 'Please pay the exact amount by scanning the QRIS code below, then send us your payment proof along with the confirmation message via WhatsApp.';
+            ? 'The delivery fee is not included in the total just yet.\n\nSend us your order on WhatsApp and our team will confirm your final total.'
+            : 'Please pay the exact amount by scanning the QRIS code below, then send us your payment proof via WhatsApp.';
 
           var payment = '';
           if (!s.needsConfirmation) {
@@ -498,23 +522,41 @@
               '</p><button type="button" id="copyAmount">Copy</button></div></div>';
             if (order.qrCodeUrl) {
               payment += '<div class="qr-box" id="qrBox"><p>Scan to pay via QRIS</p><img id="qrImg" src="' + esc(order.qrCodeUrl) + '" alt="QRIS payment code">' +
-                '<button type="button" class="btn-outline" id="downloadQr">Download QR code</button>' +
-                '<span class="hint">If nothing downloads, press and hold the QR code to save it.</span></div>';
+                '<button type="button" class="btn-outline" id="downloadQr">Download QR code</button></div>';
             }
             payment += '</div>';
           }
 
           var card = $('confirmCard');
-          card.innerHTML =
-            '<div><h2>We\'ve received your order! 🤍</h2><p class="lead">' + esc(lead) + '</p></div>' + payment +
-            '<div><p class="wa-title">Last step: send this message on WhatsApp</p>' +
-            '<p class="wa-sub">Your order isn\'t confirmed until we receive this on WhatsApp.</p>' +
-            '<textarea class="field wa-text" readonly rows="10">' + esc(message) + '</textarea>' +
-            '<div style="margin-top:12px"><a class="btn green" href="' + esc(waLink) + '" target="_blank" rel="noopener noreferrer">Send via WhatsApp</a></div></div>' +
+          var payPage =
+            '<div class="step-page" data-page="2">' + stepsBar(2) +
+            '<div><h2>Payment</h2><p class="lead">' + esc(lead) + '</p></div>' + payment +
+            '<div class="nav-row"><button type="button" class="btn-back" data-go="1">&larr; Back</button>' +
+            '<button type="button" class="btn" data-go="3">Next &rarr;</button></div></div>';
+          var waPage =
+            '<div class="step-page" data-page="3"' + (s.needsConfirmation ? '' : ' hidden') + '>' + stepsBar(3) +
+            '<div><h2>Send order to WhatsApp</h2><p class="lead">' +
+            (s.needsConfirmation ? esc(lead) : 'Attach your payment proof and tap send.') + '</p></div>' +
             '<p class="after">' + (s.needsConfirmation
-              ? 'We\'ll start preparing your order as soon as we receive your payment confirmation.'
+              ? 'We\'ll start preparing your order once your final total is confirmed.'
               : 'We\'ll start baking your order as soon as your payment is confirmed.') + '</p>' +
-            '<button type="button" class="again" id="again">Place another order</button>';
+            '<div class="nav-row"><button type="button" class="btn-back" data-go="' + (s.needsConfirmation ? '1' : '2') + '">&larr; Back</button>' +
+            '<a class="btn green" href="' + esc(waLink) + '" target="_blank" rel="noopener noreferrer"><svg class="plane" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7z"/></svg>Send order to WhatsApp</a></div>' +
+            '<button type="button" class="again" id="again">Place another order</button></div>';
+          card.innerHTML = (s.needsConfirmation ? '' : payPage) + waPage;
+          Array.prototype.forEach.call(card.querySelectorAll('[data-go]'), function (btn) {
+            btn.addEventListener('click', function () {
+              var go = btn.getAttribute('data-go');
+              if (go === '1') {
+                card.hidden = true;
+                $('orderForm').hidden = false;
+                window.scrollTo(0, 0);
+                return;
+              }
+              Array.prototype.forEach.call(card.querySelectorAll('.step-page'), function (p) { p.hidden = p.getAttribute('data-page') !== go; });
+              window.scrollTo(0, 0);
+            });
+          });
 
           $('orderForm').hidden = true;
           card.hidden = false;
@@ -546,7 +588,8 @@
         function resetForm() {
           state.qty = {};
           state.topper = '';
-          ['customerName', 'contact', 'greeting', 'notes', 'deliveryName', 'deliveryPhone', 'deliveryAddress', 'pickupTime'].forEach(function (id) { $(id).value = ''; });
+          state.placed = null;
+          ['customerName', 'contact', 'greeting', 'topper', 'notes', 'deliveryName', 'deliveryPhone', 'deliveryAddress', 'pickupTime'].forEach(function (id) { $(id).value = ''; });
           syncRecipient();
           showError('');
           renderAll();

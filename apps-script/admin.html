@@ -95,7 +95,7 @@
       /* top-level (no wrapper) so admin-tabs can use these helpers */
         var TOKEN_KEY = 'crumbs_admin_token';
         var BASE_URL = <?!= JSON.stringify(baseUrl) ?>;
-        var state = { token: '', orders: [], menu: [], today: '', filter: 'all', editing: null, busy: false, tab: 'orders', d: null };
+        var state = { token: '', orders: [], menu: [], today: '', filter: [], editing: null, busy: false, tab: 'orders', d: null };
         var app = document.getElementById('app');
         function pane() { return document.getElementById('tabBody') || app; }
 
@@ -174,9 +174,9 @@
             state.editing = null;
             if (!keepFilter) {
               var upcoming = dates().filter(function (d) { return d >= state.today; })[0];
-              state.filter = upcoming || 'all';
-            } else if (state.filter !== 'all' && dates().indexOf(state.filter) === -1) {
-              state.filter = 'all';
+              state.filter = upcoming ? [upcoming] : [];
+            } else {
+              state.filter = state.filter.filter(function (d) { return dates().indexOf(d) !== -1; });
             }
             renderShell();
             if (done) done();
@@ -189,8 +189,9 @@
         }
         function visible() {
           return state.orders
-            .filter(function (o) { return state.filter === 'all' || o.batchDate === state.filter; })
-            .sort(function (a, b) { return a.batchDate === b.batchDate ? (a.createdAt < b.createdAt ? -1 : 1) : (a.batchDate < b.batchDate ? -1 : 1); });
+            .filter(function (o) { return !state.filter.length || state.filter.indexOf(o.batchDate) !== -1; })
+            // newest order first
+            .sort(function (a, b) { return a.createdAt === b.createdAt ? 0 : (a.createdAt < b.createdAt ? 1 : -1); });
         }
         function byId(id) {
           for (var i = 0; i < state.orders.length; i++) if (state.orders[i].id === id) return state.orders[i];
@@ -210,11 +211,14 @@
         function render() {
           var list = visible();
           var all = dates();
-          var options = '<option value="all">All dates</option>' + all.map(function (d) {
-            var o = state.orders.filter(function (x) { return x.batchDate === d; })[0];
-            return '<option value="' + esc(d) + '"' + (state.filter === d ? ' selected' : '') + '>' + esc(o ? o.batchLabel : d) + '</option>';
-          }).join('');
-          if (state.filter === 'all') options = options.replace('value="all"', 'value="all" selected');
+          var sel = state.filter;
+          var labelOf = function (d) { var o = state.orders.filter(function (x) { return x.batchDate === d; })[0]; return o ? o.batchLabel : d; };
+          var dateLabelText = !sel.length ? 'All dates' : sel.length === 1 ? labelOf(sel[0]) : sel.length + ' dates';
+          var dateFilter = '<details class="ad-dd" id="ordDates"><summary class="ad-btn">' + esc(dateLabelText) + ' &#9662;</summary><div class="ad-pop" style="right:0">' +
+            '<label><input type="checkbox" data-oall="1"' + (!sel.length ? ' checked' : '') + '> <b>All dates</b></label>' +
+            all.slice().reverse().map(function (d) {
+              return '<label><input type="checkbox" data-od="' + esc(d) + '"' + (sel.indexOf(d) !== -1 ? ' checked' : '') + '> ' + esc(labelOf(d)) + '</label>';
+            }).join('') + '</div></details>';
 
           var totals = {};
           list.forEach(function (o) {
@@ -228,7 +232,7 @@
 
           var html =
             '<div class="ad-top"><h1>Orders</h1><div class="ad-row">' +
-            '<select id="dateSel" class="ad-sel">' + options + '</select></div></div>' +
+            dateFilter + '</div></div>' +
             addOrderHtml() +
             '<div class="ad-card"><p class="ad-label">Order summary (' + list.length + ' order' + (list.length === 1 ? '' : 's') +
             ' &middot; ' + esc(idr(revenue)) + ' &middot; ' + unpaid + ' unpaid)</p><div class="ad-sum">' + summary + '</div></div>' +
@@ -355,7 +359,7 @@
             var blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
             var a = document.createElement('a');
             a.href = URL.createObjectURL(blob);
-            a.download = 'crumbs-orders-' + (state.filter === 'all' ? 'all' : state.filter) + '.csv';
+            a.download = 'crumbs-orders-' + (!state.filter.length ? 'all' : state.filter.slice().sort().join('_')) + '.csv';
             document.body.appendChild(a); a.click(); document.body.removeChild(a);
             toast('CSV downloaded');
           } catch (e) {
@@ -406,7 +410,19 @@
         }
 
         function bind() {
-          document.getElementById('dateSel').addEventListener('change', function (e) { state.filter = e.target.value; state.editing = null; render(); });
+          var dd = document.getElementById('ordDates');
+          var allBox = dd.querySelector('[data-oall]');
+          allBox.addEventListener('change', function () { state.filter = []; state.editing = null; render(); document.getElementById('ordDates').open = true; });
+          dd.querySelectorAll('[data-od]').forEach(function (el) {
+            el.addEventListener('change', function () {
+              var picked = [];
+              dd.querySelectorAll('[data-od]').forEach(function (c) { if (c.checked) picked.push(c.getAttribute('data-od')); });
+              state.filter = picked; // none ticked = all dates
+              state.editing = null;
+              render();
+              document.getElementById('ordDates').open = true; // keep the list open while picking
+            });
+          });
           var lb = document.getElementById('labelsBtn');
           if (lb) lb.addEventListener('click', function () { printLabels(visible()); });
           var cb = document.getElementById('csvBtn');
@@ -511,7 +527,7 @@
           run('adminGetData', [state.token], function (res) {
             if (!res.ok) { toast(res.error || 'Could not refresh.'); return; }
             state.d = res; state.orders = res.orders; state.menu = res.menu; state.today = res.today; state.editing = null;
-            if (state.filter !== 'all' && dates().indexOf(state.filter) === -1) state.filter = 'all';
+            state.filter = state.filter.filter(function (d) { return dates().indexOf(d) !== -1; });
             if (showToast) toast('Refreshed');
             if (done) done();
           });

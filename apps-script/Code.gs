@@ -388,7 +388,8 @@ function getOrderPageData_() {
           name: item.name,
           price: item.price,
           originalPrice: item.originalPrice,
-          isWholeCake: item.isWholeCake
+          isWholeCake: item.isWholeCake,
+          imageUrl: item.imageUrl
         };
       }),
     zones: catalog.zones,
@@ -520,7 +521,14 @@ function submitOrderImpl_(input) {
   }, 0);
   var grandTotal = itemsTotal + deliveryFee;
 
-  var orderId = Utilities.getUuid();
+  // A customer who goes back from the payment page and changes their order
+  // updates the order they just placed instead of creating a duplicate.
+  var cache = CacheService.getScriptCache();
+  var replaceId = clean_(input.replaceId);
+  var replaceToken = clean_(input.replaceToken);
+  var canReplace = !!(replaceId && replaceToken && cache.get('edit_' + replaceId) === replaceToken);
+
+  var orderId = canReplace ? replaceId : Utilities.getUuid();
   var createdAt = Utilities.formatDate(new Date(), TIME_ZONE_WIB, 'yyyy-MM-dd HH:mm:ss');
   var itemsText = items
     .map(function (item) {
@@ -558,17 +566,37 @@ function submitOrderImpl_(input) {
   lock.waitLock(15000);
   try {
     var ordersSheet = getSpreadsheet_().getSheetByName(SHEET_ORDERS);
-    ordersSheet.appendRow(row);
-    // Tick box for "paid", only on the row we just added.
-    ordersSheet.getRange(ordersSheet.getLastRow(), 8).insertCheckboxes();
+    var existingRow = 0;
+    if (canReplace) {
+      var ids = ordersSheet.getRange(1, 1, Math.max(ordersSheet.getLastRow(), 1), 8).getValues();
+      for (var r = 1; r < ids.length; r++) {
+        // Only an order that is not marked paid yet can be changed.
+        if (String(ids[r][0]) === orderId && !isTruthy_(ids[r][7])) {
+          existingRow = r + 1;
+          row[1] = ids[r][1]; // keep the original order time
+        }
+      }
+    }
+    if (existingRow) {
+      ordersSheet.getRange(existingRow, 1, 1, row.length).setValues([row]);
+    } else {
+      if (canReplace) { orderId = Utilities.getUuid(); row[0] = orderId; }
+      ordersSheet.appendRow(row);
+      // Tick box for "paid", only on the row we just added.
+      ordersSheet.getRange(ordersSheet.getLastRow(), 8).insertCheckboxes();
+    }
   } finally {
     lock.releaseLock();
   }
+
+  var editToken = Utilities.getUuid();
+  cache.put('edit_' + orderId, editToken, 21600);
 
   return {
     ok: true,
     order: {
       id: orderId,
+      editToken: editToken,
       items: items,
       itemsTotal: itemsTotal,
       deliveryFee: deliveryFee,

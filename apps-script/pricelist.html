@@ -7,6 +7,7 @@
   </head>
   <body>
     <div class="page">
+      <a class="back-top" href="<?= baseUrl ?>" aria-label="Home"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h5v-6h4v6h5V9.5"/></svg></a>
       <header class="header price-header">
         <img class="hero" src="<?!= headerImage ?>" alt="Crumbs Bakehouse">
         <h1 class="brand">Menu &amp; Pricelist</h1>
@@ -50,7 +51,7 @@
         <? } ?>
       </div>
 
-      <a class="back-link" href="<?= baseUrl ?>">&larr; Back</a>
+      <a class="back-link" href="<?= baseUrl ?>" onclick="if (history.length > 1) { history.back(); return false; }">&larr; Back</a>
     </div>
   </body>
 </html>
